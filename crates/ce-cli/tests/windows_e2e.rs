@@ -1,0 +1,457 @@
+#![cfg(windows)]
+use ce_core::*;
+use ce_lua::LuaRuntime;
+use serde_json::Value;
+use std::{
+    io::{BufRead, BufReader, Write},
+    path::{Path, PathBuf},
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    sync::Arc,
+    time::Duration,
+};
+
+struct Target {
+    child: Child,
+    input: ChildStdin,
+    output: BufReader<ChildStdout>,
+    info: Value,
+}
+impl Target {
+    fn start(path: &Path) -> Self {
+        let mut child = Command::new(path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("start fixture");
+        let input = child.stdin.take().unwrap();
+        let mut output = BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        output.read_line(&mut line).unwrap();
+        Self {
+            child,
+            input,
+            output,
+            info: serde_json::from_str(&line).unwrap(),
+        }
+    }
+    fn address(&self, name: &str) -> u64 {
+        self.info[name].as_u64().unwrap()
+    }
+    fn context(&self) -> ScriptContext {
+        let context = ScriptContext::new(Arc::new(ProcessSession::open(self.child.id()).unwrap()));
+        context
+            .symbols
+            .write()
+            .unwrap()
+            .insert("fixture_value".into(), self.address("value"));
+        context
+    }
+    fn command(&mut self, text: &str) -> Value {
+        writeln!(self.input, "{text}").unwrap();
+        self.input.flush().unwrap();
+        let mut line = String::new();
+        self.output.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+}
+impl Drop for Target {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+fn targets() -> Vec<PathBuf> {
+    let native = PathBuf::from(env!("CARGO_BIN_EXE_cer-test-target"));
+    let x86 = std::env::var_os("CER_X86_TARGET")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/i686-pc-windows-msvc/debug/cer-test-target.exe")
+        });
+    assert!(
+        x86.is_file(),
+        "Build the x86 fixture before testing: cargo build -p ce-cli --bin cer-test-target --target i686-pc-windows-msvc"
+    );
+    vec![native, x86]
+}
+fn value(context: &ScriptContext) -> i32 {
+    let mut bytes = [0; 4];
+    read_exact(
+        &*context.memory,
+        context.resolve("fixture_value").unwrap(),
+        &mut bytes,
+    )
+    .unwrap();
+    i32::from_le_bytes(bytes)
+}
+
+#[test]
+fn windows_page_protections_are_respected() {
+    use windows_sys::Win32::System::Memory::*;
+    struct Allocation(*mut std::ffi::c_void);
+    impl Drop for Allocation {
+        fn drop(&mut self) {
+            unsafe {
+                VirtualFree(self.0, 0, MEM_RELEASE);
+            }
+        }
+    }
+    let allocation = Allocation(unsafe {
+        VirtualAlloc(
+            std::ptr::null(),
+            16384,
+            MEM_COMMIT | MEM_RESERVE,
+            PAGE_READWRITE,
+        )
+    });
+    assert!(!allocation.0.is_null());
+    let base = allocation.0 as u64;
+    let mut old = 0;
+    for (offset, protection) in [
+        (4096, PAGE_NOACCESS),
+        (8192, PAGE_READWRITE | PAGE_GUARD),
+        (12288, PAGE_READONLY),
+    ] {
+        assert_ne!(
+            unsafe {
+                VirtualProtect(
+                    (base + offset) as *const std::ffi::c_void,
+                    4096,
+                    protection,
+                    &mut old,
+                )
+            },
+            0
+        );
+    }
+    let memory = Arc::new(ProcessSession::open(std::process::id()).unwrap());
+    assert!(read_exact(&*memory, base + 4096, &mut [0; 4]).is_err());
+    let mut scan = ScanSession::new(
+        memory,
+        ValueType::U8,
+        ScanOptions {
+            start: base,
+            end: base + 16384,
+            writable: Some(true),
+            ..ScanOptions::default()
+        },
+    );
+    let stats = scan
+        .first(ScanQuery::exact("0"), &Cancellation::default())
+        .unwrap();
+    assert!(stats.complete);
+    assert_eq!(stats.matches, 4096);
+}
+
+#[test]
+fn real_x64_and_x86_memory_scanning_pointers_and_lifecycle() {
+    for (index, path) in targets().iter().enumerate() {
+        let mut target = Target::start(path);
+        let ctx = target.context();
+        assert_eq!(ctx.memory.pointer_width(), if index == 0 { 8 } else { 4 });
+        assert_eq!(ctx.memory.pid(), target.child.id());
+        assert!(
+            ctx.memory
+                .modules()
+                .unwrap()
+                .iter()
+                .any(|m| m.name == "cer-test-target.exe")
+        );
+        let expression = AddressExpr {
+            base: format!("{:X}", target.address("pointer_base")),
+            offsets: vec![0, 0],
+        };
+        assert_eq!(
+            expression.resolve(&*ctx.memory, &ctx.symbols).unwrap(),
+            target.address("value")
+        );
+        write_exact(
+            &*ctx.memory,
+            target.address("value"),
+            &54321_i32.to_le_bytes(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(target.command("get")["value"], 54321);
+        let mut scan = ScanSession::new(
+            ctx.memory.clone(),
+            ValueType::I32,
+            ScanOptions {
+                start: target.address("base"),
+                end: target.address("base") + target.address("size"),
+                workers: 4,
+                ..ScanOptions::default()
+            },
+        );
+        assert_eq!(
+            scan.first(ScanQuery::exact("54321"), &ctx.cancel)
+                .unwrap()
+                .matches,
+            1
+        );
+        target.command("set 54322");
+        assert_eq!(
+            scan.next(ScanQuery::mode(ScanMode::Increased), &ctx.cancel)
+                .unwrap()
+                .matches,
+            1
+        );
+        ctx.freezes
+            .set(
+                1,
+                expression,
+                88_i32.to_le_bytes().to_vec(),
+                Duration::from_millis(5),
+            )
+            .unwrap();
+        for _ in 0..100 {
+            if target.command("get")["value"] == 88 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(value(&ctx), 88);
+        ctx.freezes.remove(1);
+        target.child.kill().unwrap();
+        target.child.wait().unwrap();
+        assert!(!ctx.memory.is_alive());
+        assert!(matches!(
+            read_exact(&*ctx.memory, target.address("value"), &mut [0; 4]),
+            Err(Error::ProcessExited)
+        ));
+    }
+    assert!(ProcessSession::open(0).is_err());
+}
+
+#[test]
+fn lua_state_table_timer_and_cancellation() {
+    let target = Target::start(Path::new(env!("CARGO_BIN_EXE_cer-test-target")));
+    let context = target.context();
+    let id = context
+        .table
+        .lock()
+        .unwrap()
+        .add("Value", ValueType::I32, "fixture_value", None)
+        .unwrap();
+    let mut lua = LuaRuntime::new(context.clone()).unwrap();
+    lua.execute(
+        &format!(
+            r#"
+        assert(readInteger('fixture_value', true) == 123456)
+        assert(writeInteger('fixture_value', -42))
+        assert(readInteger('fixture_value', true) == -42)
+        local list=getAddressList()
+        assert(list.Count == 1)
+        local record=list.getMemoryRecordByID({id})
+        assert(record.Description == 'Value')
+        record.Value='99'
+        assert(record.Value == '99')
+        assert(list[0].ID == {id})
+        shared_value=100
+        local timer=createTimer(nil, false)
+        timer.Interval=1
+        timer.OnTimer=function(sender)
+          shared_value=shared_value+1
+          assert(writeInteger('fixture_value', shared_value))
+          sender.destroy()
+        end
+        timer.Enabled=true
+    "#
+        ),
+        "Lua integration",
+    )
+    .unwrap();
+    assert_eq!(value(&context), 101);
+    lua.execute("assert(shared_value == 101)", "persistent state")
+        .unwrap();
+    assert!(
+        lua.execute("autoAssemble('x')", "unsupported")
+            .unwrap_err()
+            .to_string()
+            .contains("unsupported Lua API")
+    );
+    let cancel = context.cancel.clone();
+    let timer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(20));
+        cancel.cancel();
+    });
+    assert!(matches!(
+        lua.execute("local c=coroutine.create(function() while true do end end); assert(coroutine.resume(c))", "cancellation"),
+        Err(Error::Cancelled)
+    ));
+    timer.join().unwrap();
+}
+
+#[test]
+fn lua_sleep_stops_when_target_exits() {
+    let mut target = Target::start(Path::new(env!("CARGO_BIN_EXE_cer-test-target")));
+    let context = target.context();
+    let (ready, started) = std::sync::mpsc::channel();
+    let task = std::thread::spawn(move || {
+        let mut lua = LuaRuntime::new(context).unwrap();
+        ready.send(()).unwrap();
+        lua.execute("sleep(10000)", "target exit")
+    });
+    started.recv_timeout(Duration::from_secs(5)).unwrap();
+    target.child.kill().unwrap();
+    target.child.wait().unwrap();
+    assert!(matches!(task.join().unwrap(), Err(Error::ProcessExited)));
+}
+
+#[test]
+fn ct_lua_enable_disable_preserves_state_without_autorun() {
+    let target = Target::start(Path::new(env!("CARGO_BIN_EXE_cer-test-target")));
+    let context = target.context();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/tables/fixture.CT");
+    *context.table.lock().unwrap() = CheatTable::load(path).unwrap();
+    assert_eq!(value(&context), 123456);
+    assert!(context.logs.lock().unwrap().is_empty());
+    let mut lua = LuaRuntime::new(context.clone()).unwrap();
+    let root = context.table.lock().unwrap().lua_script();
+    lua.execute(&root, "root table script").unwrap();
+    assert_eq!(context.logs.lock().unwrap().len(), 1);
+    lua.execute(
+        "local r=getAddressList().getMemoryRecordByID(3); r.Active=true; r.Active=true; assert(r.Active)",
+        "enable",
+    )
+    .unwrap();
+    assert_eq!(value(&context), 9001);
+    lua.execute(
+        "local r=getAddressList().getMemoryRecordByID(3); r.Active=false; assert(not r.Active)",
+        "disable",
+    )
+    .unwrap();
+    assert_eq!(value(&context), 123456);
+    lua.execute("local r=getAddressList().getMemoryRecordByID(2); r.Active=true; r.Value='34567'; sleep(220); assert(r.Value=='34567' and r.Active); r.Active=false", "update frozen value").unwrap();
+    assert_eq!(value(&context), 34567);
+}
+
+#[test]
+fn cpp_modes_share_sdk_cache_and_target_width() {
+    let cache = tempfile::tempdir().unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/cpp/api_probe.cpp");
+    let compiled =
+        ce_native::compile(&source, ce_native::BuildProfile::Debug, cache.path()).unwrap();
+    assert!(!compiled.cache_hit);
+    let cached = ce_native::compile(&source, ce_native::BuildProfile::Debug, cache.path()).unwrap();
+    assert!(cached.cache_hit);
+    assert_eq!(cached.dll, compiled.dll);
+    for path in targets() {
+        let target = Target::start(&path);
+        let context = target.context();
+        ce_native::run_in_process(&compiled.dll, context.clone()).unwrap();
+        assert_eq!(value(&context), 123457);
+        ce_native::run_isolated(
+            Path::new(env!("CARGO_BIN_EXE_cer-script-host")),
+            &compiled.dll,
+            context.clone(),
+            Duration::from_secs(10),
+        )
+        .unwrap();
+        assert_eq!(value(&context), 123458);
+    }
+}
+
+#[test]
+fn native_compilation_abi_crash_and_timeout_failures() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let source = dir.path().join("script.cpp");
+    std::fs::write(&source, "this is not valid C++").unwrap();
+    assert!(ce_native::compile(&source, ce_native::BuildProfile::Debug, &cache).is_err());
+    let target = Target::start(Path::new(env!("CARGO_BIN_EXE_cer-test-target")));
+    let context = target.context();
+    std::fs::write(&source,"#include <cstdint>\nextern \"C\" __declspec(dllexport) std::uint32_t ce_script_abi_version(){return 999;}").unwrap();
+    let abi = ce_native::compile(&source, ce_native::BuildProfile::Debug, &cache).unwrap();
+    assert!(
+        ce_native::run_in_process(&abi.dll, context.clone())
+            .unwrap_err()
+            .to_string()
+            .contains("ABI version")
+    );
+    std::fs::write(&source,"#include \"cer.hpp\"\n#include <cstdlib>\nint run(const CeApiV1&){std::abort();}\nCER_ENTRY(run)").unwrap();
+    let crash = ce_native::compile(&source, ce_native::BuildProfile::Release, &cache).unwrap();
+    assert!(
+        ce_native::run_isolated(
+            Path::new(env!("CARGO_BIN_EXE_cer-script-host")),
+            &crash.dll,
+            context.clone(),
+            Duration::from_secs(5)
+        )
+        .is_err()
+    );
+    std::fs::write(&source,"#include \"cer.hpp\"\n#include <windows.h>\nint run(const CeApiV1&){Sleep(10000);return 0;}\nCER_ENTRY(run)").unwrap();
+    let hang = ce_native::compile(&source, ce_native::BuildProfile::Release, &cache).unwrap();
+    assert!(
+        ce_native::run_isolated(
+            Path::new(env!("CARGO_BIN_EXE_cer-script-host")),
+            &hang.dll,
+            context,
+            Duration::from_millis(100)
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("timed out")
+    );
+}
+
+#[test]
+fn compiler_cache_invalidates_when_included_header_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("script.cpp");
+    let header = dir.path().join("value.hpp");
+    let cache = dir.path().join("cache");
+    std::fs::write(&source,"#include \"cer.hpp\"\n#include \"value.hpp\"\nint run(const CeApiV1&){return RESULT;}\nCER_ENTRY(run)").unwrap();
+    std::fs::write(&header, "#define RESULT 0\n").unwrap();
+    let first = ce_native::compile(&source, ce_native::BuildProfile::Debug, &cache).unwrap();
+    assert!(
+        ce_native::compile(&source, ce_native::BuildProfile::Debug, &cache)
+            .unwrap()
+            .cache_hit
+    );
+    std::fs::write(&header, "#define RESULT 1\n").unwrap();
+    let second = ce_native::compile(&source, ce_native::BuildProfile::Debug, &cache).unwrap();
+    assert!(!second.cache_hit);
+    assert_ne!(first.dll, second.dll);
+}
+
+#[test]
+fn cli_batch_scans_edits_saves_and_runs_both_languages() {
+    let target = Target::start(Path::new(env!("CARGO_BIN_EXE_cer-test-target")));
+    let temp = tempfile::tempdir().unwrap();
+    let commands = temp.path().join("workflow.txt");
+    let ct = temp.path().join("result.CT");
+    let lua = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/lua/read_write.lua")
+        .canonicalize()
+        .unwrap();
+    let cpp = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/cpp/read_write.cpp")
+        .canonicalize()
+        .unwrap();
+    let quote = |path: &Path| format!("'{}'", path.display());
+    std::fs::write(&commands,format!("symbol fixture_value {base:X}\nscan i32 123456 --start {base:X} --end {end:X}\nresults --limit 2\nwrite fixture_value i32 777 --verify\nnext --mode changed\ntable add Value i32 fixture_value\ntable save {ct}\nlua {lua}\ncpp {cpp} --mode inproc\ncpp {cpp} --mode isolated\nread fixture_value i32\n",base=target.address("base"),end=target.address("base")+target.address("size"),ct=quote(&ct),lua=quote(&lua),cpp=quote(&cpp))).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_cer"))
+        .args([
+            "--pid",
+            &target.child.id().to_string(),
+            "--json",
+            "--commands",
+        ])
+        .arg(&commands)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let rows: Vec<Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(rows.last().unwrap()["value"], "780");
+    assert_eq!(CheatTable::load(ct).unwrap().records().unwrap().len(), 1);
+}

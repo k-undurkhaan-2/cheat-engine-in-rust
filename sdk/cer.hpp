@@ -1,0 +1,52 @@
+#pragma once
+#include <cstdint>
+#include <cstring>
+#include <exception>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+
+struct CeStatus { std::int32_t code; std::uint32_t win32; std::uint64_t transferred; };
+struct CeRequest { std::uint64_t address; std::uint8_t* buffer; std::uint64_t length; CeStatus status; };
+enum CeValueType : std::uint32_t { CE_U8,CE_I8,CE_U16,CE_I16,CE_U32,CE_I32,CE_U64,CE_I64,CE_F32,CE_F64,CE_UTF8,CE_UTF16,CE_BYTES };
+enum CeScanMode : std::uint32_t { CE_EXACT,CE_RANGE,CE_UNKNOWN,CE_CHANGED,CE_UNCHANGED,CE_INCREASED,CE_DECREASED };
+struct CeScanSpec {
+    std::uint32_t value_type, mode;
+    std::uint64_t start, end;
+    std::uint32_t alignment, workers;
+    double epsilon;
+    const std::uint8_t* value; std::uint64_t value_length;
+    const std::uint8_t* upper; std::uint64_t upper_length;
+};
+struct CeApiV1 {
+    std::uint32_t abi_version,struct_size; void* context; std::uint32_t pointer_width,reserved;
+    CeStatus (*read)(void*,std::uint64_t,std::uint8_t*,std::uint64_t);
+    CeStatus (*write)(void*,std::uint64_t,const std::uint8_t*,std::uint64_t);
+    CeStatus (*read_many)(void*,CeRequest*,std::uint64_t);
+    CeStatus (*write_many)(void*,CeRequest*,std::uint64_t);
+    CeStatus (*resolve)(void*,const std::uint8_t*,std::uint64_t,std::uint64_t*);
+    CeStatus (*scan_begin)(void*,const CeScanSpec*,std::uint64_t*);
+    CeStatus (*scan_next)(void*,std::uint64_t,const CeScanSpec*,std::uint64_t*);
+    CeStatus (*scan_page)(void*,std::uint64_t,std::uint64_t,std::uint64_t*,std::uint64_t);
+    CeStatus (*scan_close)(void*,std::uint64_t);
+    std::uint32_t (*should_stop)(void*);
+    CeStatus (*log)(void*,const std::uint8_t*,std::uint64_t);
+};
+static_assert(sizeof(void*)==8,"CER native plugins must be built for x64");
+static_assert(sizeof(CeStatus)==16 && sizeof(CeScanSpec)==72 && sizeof(CeApiV1)==112,"CER ABI layout mismatch");
+namespace cer {
+inline void check(CeStatus status) { if(status.code) throw std::runtime_error("CER operation failed: "+std::to_string(status.code)+", Win32="+std::to_string(status.win32)); }
+inline void log(const CeApiV1& api,const std::string& text) { check(api.log(api.context,reinterpret_cast<const std::uint8_t*>(text.data()),text.size())); }
+inline std::uint64_t resolve(const CeApiV1& api,const std::string& expression) { std::uint64_t result=0; check(api.resolve(api.context,reinterpret_cast<const std::uint8_t*>(expression.data()),expression.size(),&result)); return result; }
+template<class T> T read(const CeApiV1& api,std::uint64_t address) { static_assert(std::is_trivially_copyable_v<T>); T value{}; auto status=api.read(api.context,address,reinterpret_cast<std::uint8_t*>(&value),sizeof(T)); check(status); if(status.transferred!=sizeof(T)) throw std::runtime_error("short read"); return value; }
+template<class T> void write(const CeApiV1& api,std::uint64_t address,const T& value) { static_assert(std::is_trivially_copyable_v<T>); check(api.write(api.context,address,reinterpret_cast<const std::uint8_t*>(&value),sizeof(T))); }
+}
+// Define int run(const CeApiV1&), then CER_ENTRY(run). Exceptions never cross the C ABI.
+#define CER_ENTRY(function) \
+extern "C" __declspec(dllexport) std::uint32_t ce_script_abi_version() noexcept { return 1; } \
+extern "C" __declspec(dllexport) int ce_script_main(const CeApiV1* api) noexcept { \
+    if(!api || api->abi_version!=1 || api->struct_size<sizeof(CeApiV1)) return -1; \
+    try { return function(*api); } \
+    catch(const std::exception& e) { api->log(api->context,reinterpret_cast<const std::uint8_t*>(e.what()),std::strlen(e.what())); return -2; } \
+    catch(...) { return -3; } \
+}

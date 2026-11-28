@@ -1,0 +1,29 @@
+[package]
+name = "ce-cli"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ce-core.workspace = true
+ce-lua.workspace = true
+ce-native.workspace = true
+serde_json.workspace = true
+clap = { version = "4", features = ["derive"] }
+shlex = "1"
+ctrlc = "3"
+tempfile.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[[bin]]
+name = "cer"
+path = "src/main.rs"
+
+[[bin]]
+name = "cer-script-host"
+path = "src/host.rs"
+
+[[bin]]
+name = "cer-test-target"
+path = "src/target.rs"

@@ -1,0 +1,90 @@
+# Phase 1 architecture
+
+## Components
+
+`ce-core` owns process handles, typed values, address expressions, scan
+generations, CT documents, cancellation, and one shared freeze scheduler per
+attached process. `MemoryAccess` is the testable process boundary. `ProcessSession`
+implements it with Win32 and closes its handle on drop. x64 hosts inspect x64 or
+WOW64 x86 targets; target pointer width controls every pointer-chain dereference.
+
+`ce-lua` supplies an embedded Lua 5.3 state and a serial timer event loop.
+`ce-native` supplies the C ABI, MSVC compiler/cache integration, DLL execution,
+and a separate-process runner. `ce-cli` owns the attached session and exposes
+commands, a REPL, batch execution, the native host, and the deterministic fixture.
+All frontends call the same memory and scan implementations.
+
+## Scan generations
+
+A scan enumerates committed readable regions, applies filters, merges adjacent
+eligible ranges, and divides them into bounded blocks. Each block includes a
+look-ahead halo so a candidate spanning two blocks is tested exactly once.
+Absolute address alignment applies independently of block boundaries.
+
+Workers reuse buffers and write a block's sampled bytes plus a per-byte-start
+candidate bitmap to a temporary generation directory. Unknown initial scans
+store bytes and bitmaps rather than a materialized address/value record for every
+candidate. Rescans read the previous generation and retain only candidates that
+pass the new predicate. Integer comparisons retain integer precision, including
+the full u64 range. Changed/unchanged compares representations, including NaN
+payloads and the sign bit of zero; ordered float scans use numeric comparisons.
+
+An unsuccessful bulk read falls back to page-bounded reads. Unreadable bytes never
+participate in matching; results report `complete: false` and unreadable byte
+counts. Completeness remains false through rescans because discarded candidates
+cannot be recovered without a new first scan. An I/O error, cancellation, or
+target exit aborts the new generation and leaves the previous one available.
+Successful publication swaps ownership of the generation, deleting the old
+temporary directory. Pages contain values sampled in the last completed scan,
+not live rereads.
+
+The configurable buffer budget bounds worker buffers, not the whole process or
+the Windows filesystem cache. Snapshot storage scales with the selected readable
+range; while rescanning, both old and new generations exist on disk. A live
+process scan is not an atomic snapshot: the target can change during collection.
+
+## Lifetime and threading
+
+The CLI holds at most one script job. In interactive mode it runs on a dedicated
+thread so the user can issue `stop` or inspect jobs. Changing processes stops the
+job and freezes before discarding process-specific scan, symbol, table, and Lua
+state. Switching tables stops active work and resets Lua state without executing
+the imported table's code.
+
+Freeze tasks share one scheduler and re-resolve their pointer chains each tick.
+A failed task stops retrying and exposes its error. Process exit stops all tasks.
+Writes expose actual transfer counts. Batch writes are independent operations;
+no rollback or multi-address atomicity is implied. Read-back verification can
+detect a value changed by the target, but does not lock the target.
+
+## Native ABI and isolation
+
+The SDK exports `ce_script_abi_version()` and `ce_script_main(const CeApiV1*)`.
+`CeApiV1` carries its size/version, an opaque context, target pointer width, and
+callbacks. The ABI uses fixed-width values and caller-owned buffers. The
+`CER_ENTRY` wrapper catches C++ exceptions; Rust callbacks catch panics. Status
+codes are 0 success, 1 memory transfer error, 2 cancellation, 3 target exit,
+4 invalid input/other operation error, 5 panic, and 6 incomplete scan. For code 6,
+the scan handle remains valid and `transferred` contains the partial match count;
+the caller explicitly chooses whether to consume it. `win32` and `transferred`
+preserve memory-error details. Scanner callbacks return result counts in
+`transferred`; scan handles are closed explicitly or when the script returns.
+
+The API/context and DLL remain alive until entry returns. Plugins must join their
+own threads and must not retain callbacks, buffers, or contexts after returning.
+In-process cancellation is cooperative; native access violations or noncooperative
+loops can terminate or stall the tool. Native plugins are trusted code.
+
+For isolation, the parent starts `cer-script-host`, duplicates the target handle
+into it, and sends a small bootstrap message on stdin. The worker constructs its
+own core session and calls the same DLL. A temporary JSON report contains logs,
+timing, and worker resource usage. Native stdout/stderr are captured separately.
+Timeout/cancellation kills and reaps the worker, without injecting code into the
+target process.
+
+Compilation uses discovered MSVC x64 tools and invokes the compiler directly.
+Source, SDK contents, build profile, compiler identity, and SDK environment form
+the cache key. Compiler-reported include dependencies are hashed and checked
+before reuse. Successful builds get unique artifact directories so an active DLL
+is never overwritten. Debug builds include PDBs; Release uses `/O2`. Compile
+diagnostics remain available on errors.

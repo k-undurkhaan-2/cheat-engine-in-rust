@@ -1,0 +1,12 @@
+[package]
+name = "ce-native"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ce-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+sha2 = "0.10"
+libloading = "0.9"

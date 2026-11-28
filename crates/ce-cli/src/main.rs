@@ -1,0 +1,712 @@
+mod benchmark;
+use ce_core::*;
+use ce_lua::LuaRuntime;
+use clap::{Parser, Subcommand};
+use serde_json::{Value, json};
+use std::{
+    io::{BufRead, Write},
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    thread::JoinHandle,
+    time::{Duration, Instant},
+};
+
+#[derive(Parser)]
+#[command(
+    name = "cer",
+    version,
+    about = "Windows process memory scanner and script host"
+)]
+struct Args {
+    #[arg(long)]
+    pid: Option<u32>,
+    #[arg(long)]
+    json: bool,
+    #[arg(long)]
+    commands: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Option<Action>,
+}
+#[derive(Subcommand)]
+enum Action {
+    Processes,
+    Modules,
+    Regions,
+    Attach {
+        pid: u32,
+    },
+    Detach,
+    Read {
+        address: String,
+        ty: ValueType,
+        #[arg(long, default_value_t = 64)]
+        length: usize,
+    },
+    Write {
+        address: String,
+        ty: ValueType,
+        value: String,
+        #[arg(long)]
+        verify: bool,
+    },
+    Scan {
+        ty: ValueType,
+        value: Option<String>,
+        #[arg(long, default_value = "exact")]
+        mode: ScanMode,
+        #[arg(long)]
+        upper: Option<String>,
+        #[arg(long, default_value = "0")]
+        start: String,
+        #[arg(long)]
+        end: Option<String>,
+        #[arg(long)]
+        module: Option<String>,
+        #[arg(long)]
+        alignment: Option<usize>,
+        #[arg(long)]
+        workers: Option<usize>,
+        #[arg(long, default_value_t = 256)]
+        memory_mib: usize,
+        #[arg(long, default_value_t = 0.0)]
+        epsilon: f64,
+        #[arg(long)]
+        writable: Option<bool>,
+        #[arg(long)]
+        executable: Option<bool>,
+        #[arg(long)]
+        kind: Option<String>,
+    },
+    Next {
+        value: Option<String>,
+        #[arg(long, default_value = "exact")]
+        mode: ScanMode,
+        #[arg(long)]
+        upper: Option<String>,
+        #[arg(long, default_value_t = 0.0)]
+        epsilon: f64,
+    },
+    Results {
+        #[arg(long, default_value_t = 0)]
+        offset: u64,
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+    },
+    Freeze {
+        id: u32,
+        address: String,
+        ty: ValueType,
+        value: String,
+        #[arg(long, default_value_t = 100)]
+        interval_ms: u64,
+    },
+    Unfreeze {
+        id: u32,
+    },
+    Freezes,
+    Table {
+        #[command(subcommand)]
+        action: TableAction,
+    },
+    Lua {
+        file: PathBuf,
+        #[arg(long)]
+        background: bool,
+    },
+    Cpp {
+        file: PathBuf,
+        #[arg(long, default_value = "isolated")]
+        mode: String,
+        #[arg(long, default_value = "debug")]
+        profile: ce_native::BuildProfile,
+        #[arg(long, default_value_t = 30000)]
+        timeout_ms: u64,
+        #[arg(long)]
+        background: bool,
+        #[arg(long, default_value = "target/native-cache")]
+        cache: PathBuf,
+    },
+    Symbol {
+        name: String,
+        address: String,
+    },
+    Jobs,
+    Stop,
+    Wait {
+        milliseconds: Option<u64>,
+    },
+    Quit,
+    Benchmark {
+        #[arg(long, default_value = "64,256,1024")]
+        sizes: String,
+        #[arg(long, default_value_t = 3)]
+        repeats: usize,
+        #[arg(long, default_value = "target/benchmarks/baseline.json")]
+        output: PathBuf,
+    },
+    #[command(hide = true)]
+    BenchWorker {
+        #[arg(long)]
+        size: usize,
+        #[arg(long)]
+        scenario: String,
+        #[arg(long)]
+        workers: usize,
+    },
+}
+#[derive(Subcommand)]
+enum TableAction {
+    Load {
+        file: PathBuf,
+    },
+    Save {
+        file: PathBuf,
+    },
+    List,
+    Add {
+        description: String,
+        ty: ValueType,
+        address: String,
+        #[arg(long)]
+        parent: Option<u32>,
+    },
+    Set {
+        id: u32,
+        field: String,
+        value: String,
+    },
+    Remove {
+        id: u32,
+    },
+    Read {
+        id: u32,
+    },
+    Write {
+        id: u32,
+        value: String,
+        #[arg(long)]
+        verify: bool,
+    },
+    Activate {
+        id: u32,
+    },
+    Deactivate {
+        id: u32,
+    },
+    RunLua,
+}
+struct Job {
+    handle: JoinHandle<Result<Value>>,
+    cancel: Cancellation,
+}
+struct Session {
+    context: Option<ScriptContext>,
+    lua: Option<Arc<Mutex<LuaRuntime>>>,
+    scan: Option<ScanSession>,
+    job: Option<Job>,
+    interrupt: Arc<Mutex<Option<Cancellation>>>,
+    interactive: bool,
+}
+impl Session {
+    fn context(&self) -> Result<ScriptContext> {
+        self.context
+            .clone()
+            .ok_or_else(|| invalid("attach to a process first"))
+    }
+    fn stop(&mut self) -> Result<Value> {
+        if let Some(job) = self.job.take() {
+            job.cancel.cancel();
+            match job.handle.join() {
+                Ok(Err(Error::Cancelled)) => Ok(json!({"stopped":true})),
+                Ok(result) => result,
+                Err(_) => Err(Error::Script("script thread panicked".into())),
+            }
+        } else {
+            Ok(json!({"stopped":false}))
+        }
+    }
+    fn detach(&mut self) -> Result<()> {
+        let stopped = self.stop();
+        if let Some(context) = self.context.take() {
+            context.freezes.shutdown();
+        }
+        self.lua = None;
+        self.scan = None;
+        *self.interrupt.lock().expect("interrupt lock") = None;
+        stopped.map(|_| ())
+    }
+    fn attach(&mut self, pid: u32) -> Result<Value> {
+        self.detach()?;
+        let context = ScriptContext::new(Arc::new(ProcessSession::open(pid)?));
+        let width = context.memory.pointer_width();
+        self.lua = Some(Arc::new(Mutex::new(LuaRuntime::new(context.clone())?)));
+        *self.interrupt.lock().expect("interrupt lock") = Some(context.cancel.clone());
+        self.context = Some(context);
+        Ok(json!({"pid":pid,"pointer_width":width}))
+    }
+    fn finish(&mut self) -> Result<Value> {
+        if let Some(job) = self.job.take() {
+            job.handle
+                .join()
+                .map_err(|_| Error::Script("script thread panicked".into()))?
+        } else {
+            Ok(json!({"running":false}))
+        }
+    }
+    fn start_job(
+        &mut self,
+        background: bool,
+        task: impl FnOnce(ScriptContext) -> Result<Value> + Send + 'static,
+    ) -> Result<Value> {
+        if self.job.as_ref().is_some_and(|j| !j.handle.is_finished()) {
+            return Err(invalid("a script is running; use wait or stop first"));
+        }
+        if self.job.is_some() {
+            self.finish()?;
+        }
+        let context = self.context()?;
+        context.cancel.reset();
+        context
+            .logs
+            .lock()
+            .map_err(|_| invalid("log lock"))?
+            .clear();
+        let cancel = context.cancel.clone();
+        self.job = Some(Job {
+            cancel,
+            handle: std::thread::spawn(move || {
+                let result = task(context.clone())?;
+                Ok(
+                    json!({"result":result,"logs":context.logs.lock().map_err(|_|invalid("log lock"))?.clone()}),
+                )
+            }),
+        });
+        if background || self.interactive {
+            Ok(json!({"running":true}))
+        } else {
+            self.finish()
+        }
+    }
+    fn run_lua(&mut self, source: String, name: String, background: bool) -> Result<Value> {
+        let lua = self.lua.clone().ok_or_else(|| invalid("attach first"))?;
+        self.start_job(background, move |_| {
+            lua.lock()
+                .map_err(|_| invalid("Lua lock"))?
+                .execute(&source, &name)?;
+            Ok(json!({"completed":true}))
+        })
+    }
+    fn execute(&mut self, action: Action) -> Result<Value> {
+        if self.job.as_ref().is_none_or(|j| j.handle.is_finished())
+            && let Some(context) = &self.context
+        {
+            context.cancel.reset();
+        }
+        match action {
+            Action::Processes => Ok(json!(ProcessSession::list()?)),
+            Action::Modules => Ok(json!(self.context()?.memory.modules()?)),
+            Action::Regions => Ok(json!(self.context()?.memory.regions()?)),
+            Action::Attach { pid } => self.attach(pid),
+            Action::Detach => {
+                self.detach()?;
+                Ok(json!({"detached":true}))
+            }
+            Action::Read {
+                address,
+                ty,
+                length,
+            } => {
+                let ctx = self.context()?;
+                let address = ctx.resolve(&address)?;
+                let length = ty.width().unwrap_or(length);
+                if length > 16 * 1024 * 1024 {
+                    return Err(invalid("read limit is 16 MiB"));
+                }
+                let mut bytes = vec![0; length];
+                read_exact(&*ctx.memory, address, &mut bytes)?;
+                Ok(json!({"address":address,"value":ty.format(&bytes),"bytes":bytes}))
+            }
+            Action::Write {
+                address,
+                ty,
+                value,
+                verify,
+            } => {
+                let ctx = self.context()?;
+                let address = ctx.resolve(&address)?;
+                Ok(
+                    json!({"address":address,"written":write_exact(&*ctx.memory,address,&ty.encode(&value)?,verify)?}),
+                )
+            }
+            Action::Scan {
+                ty,
+                value,
+                mode,
+                upper,
+                start,
+                end,
+                module,
+                alignment,
+                workers,
+                memory_mib,
+                epsilon,
+                writable,
+                executable,
+                kind,
+            } => {
+                let ctx = self.context()?;
+                let mut options = ScanOptions {
+                    start: ctx.resolve(&start)?,
+                    end: end
+                        .map(|s| ctx.resolve(&s))
+                        .transpose()?
+                        .unwrap_or(u64::MAX),
+                    module,
+                    alignment,
+                    memory_budget: memory_mib
+                        .checked_mul(1024 * 1024)
+                        .ok_or_else(|| invalid("memory budget overflow"))?,
+                    writable,
+                    executable,
+                    ..ScanOptions::default()
+                };
+                if let Some(workers) = workers {
+                    options.workers = workers;
+                }
+                options.kind = kind
+                    .map(|s| match s.as_str() {
+                        "private" => Ok(RegionKind::Private),
+                        "mapped" => Ok(RegionKind::Mapped),
+                        "image" => Ok(RegionKind::Image),
+                        _ => Err(invalid("kind must be private, mapped or image")),
+                    })
+                    .transpose()?;
+                let mut scan = ScanSession::new(ctx.memory.clone(), ty, options);
+                let stats = scan.first(
+                    ScanQuery {
+                        mode,
+                        value: value.unwrap_or_default(),
+                        upper,
+                        epsilon,
+                    },
+                    &ctx.cancel,
+                )?;
+                self.scan = Some(scan);
+                Ok(json!(stats))
+            }
+            Action::Next {
+                value,
+                mode,
+                upper,
+                epsilon,
+            } => {
+                let ctx = self.context()?;
+                let scan = self
+                    .scan
+                    .as_mut()
+                    .ok_or_else(|| invalid("run scan first"))?;
+                Ok(json!(scan.next(
+                    ScanQuery {
+                        mode,
+                        value: value.unwrap_or_default(),
+                        upper,
+                        epsilon
+                    },
+                    &ctx.cancel
+                )?))
+            }
+            Action::Results { offset, limit } => {
+                let scan = self
+                    .scan
+                    .as_ref()
+                    .ok_or_else(|| invalid("run scan first"))?;
+                Ok(json!({"stats":scan.stats(),"results":scan.page(offset,limit)?}))
+            }
+            Action::Freeze {
+                id,
+                address,
+                ty,
+                value,
+                interval_ms,
+            } => {
+                self.context()?.freezes.set(
+                    id,
+                    AddressExpr::new(address),
+                    ty.encode(&value)?,
+                    Duration::from_millis(interval_ms),
+                )?;
+                Ok(json!({"frozen":id}))
+            }
+            Action::Unfreeze { id } => {
+                self.context()?.freezes.remove(id);
+                Ok(json!({"unfrozen":id}))
+            }
+            Action::Freezes => Ok(json!(self.context()?.freezes.statuses())),
+            Action::Symbol { name, address } => {
+                let ctx = self.context()?;
+                let address = ctx.resolve(&address)?;
+                ctx.symbols
+                    .write()
+                    .map_err(|_| invalid("symbol lock"))?
+                    .insert(name.to_ascii_lowercase(), address);
+                Ok(json!({"address":address}))
+            }
+            Action::Table { action } => self.table(action),
+            Action::Lua { file, background } => self.run_lua(
+                std::fs::read_to_string(&file)?,
+                file.to_string_lossy().into(),
+                background,
+            ),
+            Action::Cpp {
+                file,
+                mode,
+                profile,
+                timeout_ms,
+                background,
+                cache,
+            } => {
+                if mode != "inproc" && mode != "isolated" {
+                    return Err(invalid("mode must be inproc or isolated"));
+                }
+                if timeout_ms == 0 {
+                    return Err(invalid("timeout must be positive"));
+                }
+                self.start_job(background,move|context|{
+                    let compiled=ce_native::compile(&file,profile,&cache)?;let started=Instant::now();
+                    if mode=="isolated" {let host=std::env::current_exe()?.with_file_name("cer-script-host.exe");ce_native::run_isolated(&host,&compiled.dll,context,Duration::from_millis(timeout_ms))?;}
+                    else{
+                        let cancel=context.cancel.clone();let finished=Cancellation::default();let timer_finished=finished.clone();let timeout=Duration::from_millis(timeout_ms);
+                        let timer=std::thread::spawn(move||{while !timer_finished.is_cancelled(){if started.elapsed()>=timeout{cancel.cancel();break;}std::thread::sleep(Duration::from_millis(10));}});
+                        let result=ce_native::run_in_process(&compiled.dll,context);finished.cancel();let _=timer.join();result?;
+                    }Ok(json!({"compilation":compiled,"mode":mode,"execution_seconds":started.elapsed().as_secs_f64()}))
+                })
+            }
+            Action::Jobs => Ok(
+                json!({"running":self.job.as_ref().is_some_and(|j|!j.handle.is_finished()),"completed":self.job.as_ref().is_some_and(|j|j.handle.is_finished())}),
+            ),
+            Action::Stop => self.stop(),
+            Action::Wait {
+                milliseconds: Some(millis),
+            } => {
+                let ctx = self.context()?;
+                let start = Instant::now();
+                while start.elapsed() < Duration::from_millis(millis) {
+                    ctx.cancel.check()?;
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Ok(json!({"waited_ms":millis}))
+            }
+            Action::Wait { milliseconds: None } => self.finish(),
+            Action::Quit => {
+                self.detach()?;
+                Ok(json!({"quit":true}))
+            }
+            Action::Benchmark {
+                sizes,
+                repeats,
+                output,
+            } => benchmark::run(&sizes, repeats, &output),
+            Action::BenchWorker {
+                size,
+                scenario,
+                workers,
+            } => benchmark::worker(size, &scenario, workers),
+        }
+    }
+    fn table(&mut self, action: TableAction) -> Result<Value> {
+        let context = self.context()?;
+        match action {
+            TableAction::Load { file } => {
+                self.stop()?;
+                let table = CheatTable::load(file)?;
+                for status in context.freezes.statuses() {
+                    context.freezes.remove(status.id);
+                }
+                let records = table.records()?;
+                *context.table.lock().map_err(|_| invalid("table lock"))? = table;
+                context
+                    .active_scripts
+                    .lock()
+                    .map_err(|_| invalid("script state lock"))?
+                    .clear();
+                context.cancel.reset();
+                self.lua = Some(Arc::new(Mutex::new(LuaRuntime::new(context.clone())?)));
+                Ok(json!({"entries":records,"scripts_executed":false}))
+            }
+            TableAction::Save { file } => {
+                context
+                    .table
+                    .lock()
+                    .map_err(|_| invalid("table lock"))?
+                    .save(&file)?;
+                Ok(json!({"saved":file}))
+            }
+            TableAction::List => Ok(json!(
+                context
+                    .table
+                    .lock()
+                    .map_err(|_| invalid("table lock"))?
+                    .records()?
+            )),
+            TableAction::Add {
+                description,
+                ty,
+                address,
+                parent,
+            } => Ok(
+                json!({"id":context.table.lock().map_err(|_|invalid("table lock"))?.add(&description,ty,&address,parent)?}),
+            ),
+            TableAction::Set { id, field, value } => {
+                context.freezes.remove(id);
+                context
+                    .table
+                    .lock()
+                    .map_err(|_| invalid("table lock"))?
+                    .set(id, &field, &value)?;
+                Ok(json!({"updated":id}))
+            }
+            TableAction::Remove { id } => {
+                context.remove_record(id)?;
+                Ok(json!({"removed":id}))
+            }
+            TableAction::Read { id } => {
+                let r = context
+                    .table
+                    .lock()
+                    .map_err(|_| invalid("table lock"))?
+                    .record(id)?;
+                r.ensure_supported()?;
+                let ty = r.value_type.ok_or_else(|| invalid("unsupported entry"))?;
+                let address = r.address.resolve(&*context.memory, &context.symbols)?;
+                self.execute(Action::Read {
+                    address: format!("{address:X}"),
+                    ty,
+                    length: r.length,
+                })
+            }
+            TableAction::Write { id, value, verify } => {
+                Ok(json!({"written":context.write_record(id,&value,verify)?}))
+            }
+            TableAction::Activate { id } => self.run_lua(
+                format!("getAddressList().getMemoryRecordByID({id}).Active = true"),
+                format!("enable entry {id}"),
+                false,
+            ),
+            TableAction::Deactivate { id } => {
+                self.stop()?;
+                context.cancel.reset();
+                self.run_lua(
+                    format!("getAddressList().getMemoryRecordByID({id}).Active = false"),
+                    format!("disable entry {id}"),
+                    false,
+                )
+            }
+            TableAction::RunLua => {
+                let source = context
+                    .table
+                    .lock()
+                    .map_err(|_| invalid("table lock"))?
+                    .lua_script();
+                self.run_lua(source, "table Lua".into(), false)
+            }
+        }
+    }
+}
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = self.detach();
+    }
+}
+fn emit(value: &Value, json_output: bool) {
+    if json_output {
+        println!("{value}");
+    } else {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(value).expect("JSON value")
+        );
+    }
+}
+fn run() -> Result<()> {
+    let args = Args::parse();
+    let interrupt = Arc::new(Mutex::new(None::<Cancellation>));
+    let signal = interrupt.clone();
+    ctrlc::set_handler(move || {
+        if let Some(cancel) = signal.lock().expect("interrupt lock").as_ref() {
+            cancel.cancel();
+        }
+    })
+    .map_err(|e| invalid(e.to_string()))?;
+    let mut session = Session {
+        context: None,
+        lua: None,
+        scan: None,
+        job: None,
+        interrupt,
+        interactive: false,
+    };
+    if let Some(pid) = args.pid {
+        session.attach(pid)?;
+    }
+    if let Some(command) = args.command {
+        emit(&session.execute(command)?, args.json);
+        return Ok(());
+    }
+    if let Some(path) = args.commands {
+        for (index, line) in std::fs::read_to_string(path)?.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let command = parse_command(line)
+                .map_err(|e| invalid(format!("batch line {}: {e}", index + 1)))?;
+            let quit = matches!(command, Action::Quit);
+            emit(&session.execute(command)?, args.json);
+            if quit {
+                break;
+            }
+        }
+        return Ok(());
+    }
+    session.interactive = true;
+    let stdin = std::io::stdin();
+    let mut input = stdin.lock();
+    loop {
+        if !args.json {
+            print!("cer> ");
+            std::io::stdout().flush()?;
+        }
+        let mut line = String::new();
+        if input.read_line(&mut line)? == 0 {
+            break;
+        }
+        if line.trim().is_empty() {
+            continue;
+        }
+        let result = parse_command(&line).and_then(|command| session.execute(command));
+        match result {
+            Ok(value) => {
+                let quit = value.get("quit") == Some(&Value::Bool(true));
+                emit(&value, args.json);
+                if quit {
+                    break;
+                }
+            }
+            Err(error) => emit(&json!({"error":error.to_string()}), args.json),
+        }
+    }
+    Ok(())
+}
+fn parse_command(line: &str) -> Result<Action> {
+    let words = shlex::split(line).ok_or_else(|| invalid("unclosed command quote"))?;
+    Args::try_parse_from(std::iter::once("cer".to_owned()).chain(words))
+        .map_err(|e| invalid(e.to_string()))?
+        .command
+        .ok_or_else(|| invalid("missing command"))
+}
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("{}", json!({"error":error.to_string()}));
+        std::process::exit(1);
+    }
+}

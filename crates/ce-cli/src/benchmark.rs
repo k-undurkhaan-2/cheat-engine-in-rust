@@ -1,0 +1,317 @@
+use ce_core::*;
+use serde_json::{Value, json};
+use std::{
+    fs::File,
+    io::{BufRead, BufReader, Write},
+    path::Path,
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+struct Target {
+    child: Child,
+    input: ChildStdin,
+    output: BufReader<ChildStdout>,
+    info: Value,
+}
+impl Target {
+    fn start(size: usize, zero: bool) -> Result<Self> {
+        let exe = std::env::current_exe()?.with_file_name("cer-test-target.exe");
+        let mut command = Command::new(exe);
+        command.args(["--size-mib", &size.to_string()]);
+        if zero {
+            command.arg("--zero");
+        }
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let input = child.stdin.take().ok_or_else(|| invalid("target stdin"))?;
+        let mut output = BufReader::new(
+            child
+                .stdout
+                .take()
+                .ok_or_else(|| invalid("target stdout"))?,
+        );
+        let mut line = String::new();
+        output.read_line(&mut line)?;
+        let info =
+            serde_json::from_str(&line).map_err(|e| invalid(format!("target handshake: {e}")))?;
+        Ok(Self {
+            child,
+            input,
+            output,
+            info,
+        })
+    }
+    fn command(&mut self, command: &str) -> Result<()> {
+        writeln!(self.input, "{command}")?;
+        self.input.flush()?;
+        let mut line = String::new();
+        self.output.read_line(&mut line)?;
+        Ok(())
+    }
+}
+impl Drop for Target {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+pub fn worker(size: usize, scenario: &str, workers: usize) -> Result<Value> {
+    let mut target = Target::start(size, scenario == "dense")?;
+    let pid = target.info["pid"]
+        .as_u64()
+        .ok_or_else(|| invalid("target pid"))? as u32;
+    let base = target.info["base"]
+        .as_u64()
+        .ok_or_else(|| invalid("target base"))?;
+    let length = target.info["size"]
+        .as_u64()
+        .ok_or_else(|| invalid("target size"))?;
+    let memory = Arc::new(ProcessSession::open(pid)?);
+    if scenario.starts_with("native-") {
+        let context = ScriptContext::new(memory);
+        context
+            .symbols
+            .write()
+            .map_err(|_| invalid("symbol lock"))?
+            .insert("benchmark_base".into(), base);
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/cpp/benchmark.cpp");
+        let compiled = ce_native::compile(
+            &source,
+            ce_native::BuildProfile::Release,
+            Path::new("target/native-cache"),
+        )?;
+        let before = ce_core::windows::resource_usage();
+        let started = Instant::now();
+        let (start_counter, counter_frequency) = ce_core::windows::performance_counter()?;
+        let host_report = if scenario == "native-isolated" {
+            Some(ce_native::run_isolated(
+                &std::env::current_exe()?.with_file_name("cer-script-host.exe"),
+                &compiled.dll,
+                context.clone(),
+                Duration::from_secs(60),
+            )?)
+        } else {
+            ce_native::run_in_process(&compiled.dll, context.clone())?;
+            None
+        };
+        let elapsed = started.elapsed().as_secs_f64();
+        let after = ce_core::windows::resource_usage();
+        let events: Vec<Value> = context
+            .logs
+            .lock()
+            .map_err(|_| invalid("log lock"))?
+            .iter()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect();
+        let entry = events
+            .iter()
+            .find(|event| event["event"] == "entry")
+            .ok_or_else(|| invalid("benchmark script did not record its entry timestamp"))?;
+        let entry_counter = entry["counter"]
+            .as_u64()
+            .ok_or_else(|| invalid("entry counter missing"))?;
+        if entry["frequency"].as_u64() != Some(counter_frequency) || entry_counter < start_counter {
+            return Err(invalid("inconsistent benchmark performance counters"));
+        }
+        let startup_seconds = (entry_counter - start_counter) as f64 / counter_frequency as f64;
+        let calls: Vec<Value> = events
+            .into_iter()
+            .filter(|event| event["batch"].is_number())
+            .collect();
+        return Ok(
+            json!({"scenario":scenario,"size_mib":size,"compilation":compiled,"startup_seconds":startup_seconds,"elapsed_seconds":elapsed,"cpu_seconds":after.cpu_seconds-before.cpu_seconds,"peak_working_set":after.peak_working_set,"private_bytes":after.private_bytes,"calls":calls,"host":host_report}),
+        );
+    }
+    let ty = if scenario == "dense" {
+        ValueType::U8
+    } else {
+        ValueType::U32
+    };
+    let snapshot_root = std::env::current_dir()?.join("target/benchmark-snapshots");
+    let mut scan = ScanSession::new(
+        memory,
+        ty,
+        ScanOptions {
+            start: base,
+            end: base + length,
+            workers,
+            snapshot_root: snapshot_root.clone(),
+            ..ScanOptions::default()
+        },
+    );
+    let cancel = Cancellation::default();
+    if scenario == "changed" {
+        scan.first(ScanQuery::mode(ScanMode::Unknown), &cancel)?;
+        target.command("mutate")?;
+    }
+    let before = ce_core::windows::resource_usage();
+    let stats = match scenario {
+        "exact" => scan.first(ScanQuery::exact("123456"), &cancel)?,
+        "unknown" => scan.first(ScanQuery::mode(ScanMode::Unknown), &cancel)?,
+        "changed" => scan.next(ScanQuery::mode(ScanMode::Changed), &cancel)?,
+        "dense" => scan.first(ScanQuery::exact("0"), &cancel)?,
+        _ => return Err(invalid("unknown benchmark scenario")),
+    };
+    let after = ce_core::windows::resource_usage();
+    Ok(
+        json!({"scenario":scenario,"size_mib":size,"workers":workers,"snapshot_root":snapshot_root,"throughput_mib_s":length as f64/1024.0/1024.0/stats.elapsed_seconds,"cpu_seconds":after.cpu_seconds-before.cpu_seconds,"peak_working_set":after.peak_working_set,"private_bytes":after.private_bytes,"stats":stats}),
+    )
+}
+pub fn run(sizes: &str, repeats: usize, output: &Path) -> Result<Value> {
+    if cfg!(debug_assertions) {
+        return Err(invalid("benchmark requires a Release build"));
+    }
+    if repeats == 0 {
+        return Err(invalid("repeats must be positive"));
+    }
+    let sizes = sizes
+        .split(',')
+        .map(|s| s.parse::<usize>().map_err(|_| invalid("invalid size list")))
+        .collect::<Result<Vec<_>>>()?;
+    let exe = std::env::current_exe()?;
+    let mut results = Vec::new();
+    for size in sizes {
+        for scenario in ["exact", "unknown", "changed", "dense"] {
+            for repeat in 0..repeats {
+                eprintln!(
+                    "Benchmark: {size} MiB {scenario}, repetition {} of {repeats}",
+                    repeat + 1
+                );
+                let output = Command::new(&exe)
+                    .args([
+                        "--json",
+                        "bench-worker",
+                        "--size",
+                        &size.to_string(),
+                        "--scenario",
+                        scenario,
+                        "--workers",
+                        "4",
+                    ])
+                    .output()?;
+                if !output.status.success() {
+                    return Err(Error::Script(
+                        String::from_utf8_lossy(&output.stderr).into(),
+                    ));
+                }
+                let mut record: Value =
+                    serde_json::from_slice(&output.stdout).map_err(|e| invalid(e.to_string()))?;
+                record["repeat"] = json!(repeat + 1);
+                results.push(record);
+            }
+        }
+    }
+    for scenario in ["native-inproc", "native-isolated"] {
+        for repeat in 0..repeats {
+            eprintln!(
+                "Benchmark: {scenario}, repetition {} of {repeats}",
+                repeat + 1
+            );
+            let output = Command::new(&exe)
+                .args([
+                    "--json",
+                    "bench-worker",
+                    "--size",
+                    "64",
+                    "--scenario",
+                    scenario,
+                    "--workers",
+                    "4",
+                ])
+                .output()?;
+            if !output.status.success() {
+                return Err(Error::Script(
+                    String::from_utf8_lossy(&output.stderr).into(),
+                ));
+            }
+            let mut record: Value =
+                serde_json::from_slice(&output.stdout).map_err(|e| invalid(e.to_string()))?;
+            record["repeat"] = json!(repeat + 1);
+            results.push(record);
+        }
+    }
+    let rustc = Command::new("rustc")
+        .arg("--version")
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+    let git_text = |args: &[&str]| {
+        Command::new("git")
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    let report = json!({"schema_version":1,"seed":"5eedcafef00d1234","repeats":repeats,"rustc":rustc,"source_revision":git_text(&["rev-parse","HEAD"]),"source_dirty":git_text(&["status","--porcelain"]).map(|s|!s.is_empty()),"unix_timestamp":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0,|d|d.as_secs()),"processor":std::env::var("PROCESSOR_IDENTIFIER").ok(),"host":std::env::var("COMPUTERNAME").ok(),"os":std::env::consts::OS,"architecture":std::env::consts::ARCH,"logical_cpus":std::thread::available_parallelism().map_or(1,|n|n.get()),"profile":"release","notes":"Each sample runs in a fresh scanner process. Target allocation and rescan preparation are excluded from scan CPU/time. Peak working set includes rescan preparation; OS file cache is outside the scanner buffer budget.","results":results});
+    if let Some(parent) = output.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    serde_json::to_writer_pretty(File::create(output)?, &report)
+        .map_err(|e| invalid(e.to_string()))?;
+    let csv_path = output.with_extension("csv");
+    let mut csv = File::create(&csv_path)?;
+    writeln!(
+        csv,
+        "scenario,size_mib,repeat,workers,elapsed_seconds,throughput_mib_s,cpu_seconds,peak_working_set,private_bytes,snapshot_bytes,peak_snapshot_bytes,matches,startup_seconds,compilation_seconds,cache_hit,host_cpu_seconds,host_peak_working_set,host_private_bytes"
+    )?;
+    for row in report["results"].as_array().expect("results array") {
+        let fields = [
+            row["scenario"].as_str().unwrap_or("").to_string(),
+            row["size_mib"].to_string(),
+            row["repeat"].to_string(),
+            row["workers"].to_string(),
+            row["stats"]["elapsed_seconds"]
+                .as_f64()
+                .or_else(|| row["elapsed_seconds"].as_f64())
+                .unwrap_or(0.0)
+                .to_string(),
+            row["throughput_mib_s"].to_string(),
+            row["cpu_seconds"].to_string(),
+            row["peak_working_set"].to_string(),
+            row["private_bytes"].to_string(),
+            row["stats"]["snapshot_bytes"].to_string(),
+            row["stats"]["peak_snapshot_bytes"].to_string(),
+            row["stats"]["matches"].to_string(),
+            row["startup_seconds"].to_string(),
+            row["compilation"]["elapsed_seconds"].to_string(),
+            row["compilation"]["cache_hit"].to_string(),
+            row["host"]["resources"]["cpu_seconds"].to_string(),
+            row["host"]["resources"]["peak_working_set"].to_string(),
+            row["host"]["resources"]["private_bytes"].to_string(),
+        ];
+        writeln!(csv, "{}", fields.join(","))?;
+    }
+    let calls_path = output.with_extension("calls.csv");
+    let mut csv = File::create(&calls_path)?;
+    writeln!(
+        csv,
+        "scenario,repeat,batch,calls,reads,seconds,seconds_per_call,seconds_per_read"
+    )?;
+    for row in report["results"].as_array().expect("results array") {
+        if let Some(calls) = row["calls"].as_array() {
+            for call in calls {
+                let seconds = call["seconds"].as_f64().unwrap_or(0.0);
+                writeln!(
+                    csv,
+                    "{},{},{},{},{},{},{},{}",
+                    row["scenario"].as_str().unwrap_or(""),
+                    row["repeat"],
+                    call["batch"],
+                    call["calls"],
+                    call["reads"],
+                    seconds,
+                    seconds / call["calls"].as_f64().unwrap_or(1.0),
+                    seconds / call["reads"].as_f64().unwrap_or(1.0)
+                )?;
+            }
+        }
+    }
+    Ok(
+        json!({"json":output,"csv":csv_path,"calls_csv":calls_path,"samples":report["results"].as_array().expect("results array").len()}),
+    )
+}

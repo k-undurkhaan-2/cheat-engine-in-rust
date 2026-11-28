@@ -1,19 +1,120 @@
 # cheat-engine-in-rust
 
-A Rust reimplementation of core Cheat Engine functionality, with the goal of
-improving runtime performance and reducing system resource usage.
+A Windows user-mode process memory engine written in Rust. Phase 1 provides a
+64-bit CLI, memory scanning and writing, Cheat Table data support, Lua 5.3, and
+C++17 scripts that run either in the tool or in an isolated host process.
 
-## Phase 1 scope
+## Build and verify
 
-- Memory scanning.
-- Memory writing.
-- C++ and Lua script execution.
-- Cheat table support.
+Requirements: Windows 10/11 x64 and Visual Studio 2022 C++ x64/x86 Build Tools with
+a Windows SDK. Rust is pinned in `rust-toolchain.toml`. The optional bootstrap
+installs Rust under the ignored `target/toolchain` directory without changing the
+global PATH:
 
-## Project status
+```powershell
+.\scripts\bootstrap.ps1
+. .\scripts\env.ps1
+cargo build --locked --workspace
+cargo build --locked -p ce-cli --bin cer-test-target --target i686-pc-windows-msvc
+cargo test --locked --workspace
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo build --locked --workspace --release
+```
 
-Repository initialization. The Phase 1 features are planned and have not yet
-been implemented.
+The x86 fixture must be built before integration tests. `CER_X86_TARGET` can
+override its path. Release artifacts are `target/release/cer.exe`,
+`cer-script-host.exe`, and `cer-test-target.exe`; keep the script host next to
+`cer.exe`. Running an existing C++ DLL uses no compiler, but the CLI's `cpp`
+command compiles source and therefore requires the Build Tools.
 
-Performance and resource usage improvements will be evaluated through
-benchmarks as the implementation develops.
+## Try the full workflow
+
+Run `cer-test-target.exe` in one terminal. It prints JSON containing a PID, memory
+addresses, a pointer-chain root, and the allocated range. Keep it running; its
+stdin accepts `get`, `set <i32>`, `mutate`, and `exit`.
+
+In another terminal, start `cer --pid <PID>`, then use the reported addresses:
+
+```text
+symbol fixture_value <VALUE_ADDRESS_IN_HEX>
+scan i32 123456 --start <BASE_IN_HEX> --end <END_IN_HEX>
+results --limit 20
+write fixture_value i32 777 --verify
+next --mode changed
+read fixture_value i32
+table add Value i32 fixture_value
+table activate 1
+wait
+freezes
+table deactivate 1
+wait
+table save 'example.CT'
+table load 'example.CT'
+lua 'examples/lua/read_write.lua'
+wait
+cpp 'examples/cpp/read_write.cpp' --mode inproc --profile release
+wait
+cpp 'examples/cpp/read_write.cpp' --mode isolated
+wait
+quit
+```
+
+Address expressions are hexadecimal by default; use `#12345` for decimal.
+Supported forms include `module.exe+1234`, `"module name.exe"+20`, registered
+symbols, and nested dereferences such as `[[module.exe+100]+20]+8`. CT pointer
+offsets are interpreted in CE order (last XML offset first).
+
+Interactive script commands start background tasks. Use `jobs`, `wait`, or
+`stop`; only one script task runs at a time. Lua globals persist between successful
+script executions in an attached session. A new process or table resets the Lua
+runtime. Freezes last for the session; use interactive mode or a batch containing
+`wait <milliseconds>` when freezing values.
+
+For automation, use `cer --pid <PID> --json --commands workflow.txt`. Each
+nonempty, non-comment line is a CLI command and produces one JSON result. Batch
+scripts wait for completion unless `--background` is specified; a failure stops
+the batch and returns exit code 1. Command files use shell-style quoting: quote
+Windows paths with **single quotes** to preserve backslashes. Use `cer --help`,
+`cer scan --help`, and `cer table --help` for the full syntax.
+
+## Scans and scripts
+
+- Numeric types: `u8/i8/u16/i16/u32/i32/u64/i64/f32/f64`. First-scan modes are
+  `exact`, `range` (with `--upper`), and `unknown`. Rescans additionally support
+  `changed`, `unchanged`, `increased`, and `decreased`.
+- Strings: `utf8` and `utf16`; byte patterns: `bytes`, for example
+  `scan bytes 'DE A? ?? EF'`. Strings and patterns use exact candidate rechecks.
+- Scan filters include range, module, writable/executable status, region kind,
+  and alignment. Numeric alignment defaults to the type width; `--alignment 1`
+  enables unaligned scanning. `--epsilon` specifies absolute float tolerance.
+- Snapshot data and candidate bitmaps live in temporary files. The default is up
+  to four workers and a 256 MiB scanner buffer budget. Results are paginated and
+  do not allocate a vector containing every matching address.
+- `sdk/cer.hpp` defines the versioned C++ ABI and typed helpers. Both modes load
+  the same DLL and call the same entry point. The isolated host accesses the
+  target through a duplicated process handle, avoiding per-read IPC.
+
+See [compatibility](docs/compatibility.md) for the exact CT/Lua subset and lifecycle
+contracts, and [architecture](docs/architecture.md) for implementation details.
+The [fixture CT](examples/tables/fixture.CT) demonstrates data entries and Lua
+enable/disable behavior after registering `fixture_value` in the attached session.
+
+## Performance baseline
+
+Build release binaries, then run:
+
+```powershell
+. .\scripts\env.ps1
+.\target\release\cer.exe benchmark --sizes 64,256,1024 --repeats 3 --output target/benchmarks/baseline.json
+```
+
+The benchmark writes JSON and CSV. Every sample uses a fresh scanner process and
+a deterministic fixture. It measures exact, unknown, changed, and high-hit-rate
+scans, plus both native execution modes with scalar and batched memory reads.
+Compilation and execution timings are separate. See [benchmark methodology and
+baseline](docs/benchmark.md). Relative performance against Cheat Engine is not
+claimed by this release.
+
+Phase 1 excludes GUI functionality, Linux, full Auto Assembler, debugger/driver
+features, and code execution inside the target process.
