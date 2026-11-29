@@ -1,7 +1,7 @@
 mod benchmark;
 use ce_core::*;
 use ce_lua::LuaRuntime;
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, error::ErrorKind};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, Write},
@@ -658,10 +658,8 @@ fn run() -> Result<()> {
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            let command = parse_command(line)
+            let quit = execute_line(&mut session, line, args.json)
                 .map_err(|e| invalid(format!("batch line {}: {e}", index + 1)))?;
-            let quit = matches!(command, Action::Quit);
-            emit(&session.execute(command)?, args.json);
             if quit {
                 break;
             }
@@ -683,11 +681,9 @@ fn run() -> Result<()> {
         if line.trim().is_empty() {
             continue;
         }
-        let result = parse_command(&line).and_then(|command| session.execute(command));
+        let result = execute_line(&mut session, &line, args.json);
         match result {
-            Ok(value) => {
-                let quit = value.get("quit") == Some(&Value::Bool(true));
-                emit(&value, args.json);
+            Ok(quit) => {
                 if quit {
                     break;
                 }
@@ -697,12 +693,66 @@ fn run() -> Result<()> {
     }
     Ok(())
 }
-fn parse_command(line: &str) -> Result<Action> {
-    let words = shlex::split(line).ok_or_else(|| invalid("unclosed command quote"))?;
-    Args::try_parse_from(std::iter::once("cer".to_owned()).chain(words))
-        .map_err(|e| invalid(e.to_string()))?
-        .command
-        .ok_or_else(|| invalid("missing command"))
+enum SessionCommand {
+    Execute { pid: Option<u32>, action: Action },
+    Display { field: &'static str, text: String },
+}
+fn parse_command(line: &str) -> Result<SessionCommand> {
+    let line = line.trim_end_matches(['\r', '\n']);
+    let mut words = shlex::split(line).ok_or_else(|| invalid("unclosed command quote"))?;
+    if words.first().is_some_and(|word| {
+        word.eq_ignore_ascii_case("cer") || word.eq_ignore_ascii_case("cer.exe")
+    }) {
+        words.remove(0);
+    }
+    let args = match Args::try_parse_from(std::iter::once("cer".to_owned()).chain(words)) {
+        Ok(args) => args,
+        Err(error) => {
+            let field = match error.kind() {
+                ErrorKind::DisplayHelp => "help",
+                ErrorKind::DisplayVersion => "version",
+                _ => return Err(invalid(error.to_string())),
+            };
+            return Ok(SessionCommand::Display {
+                field,
+                text: error.to_string(),
+            });
+        }
+    };
+    if args.json || args.commands.is_some() {
+        return Err(invalid(
+            "--json and --commands are startup options; pass them when starting cer",
+        ));
+    }
+    match (args.pid, args.command) {
+        (pid, Some(action)) => Ok(SessionCommand::Execute { pid, action }),
+        (Some(pid), None) => Ok(SessionCommand::Execute {
+            pid: None,
+            action: Action::Attach { pid },
+        }),
+        (None, None) => Err(invalid("missing command; use --help to list commands")),
+    }
+}
+fn execute_line(session: &mut Session, line: &str, json_output: bool) -> Result<bool> {
+    match parse_command(line)? {
+        SessionCommand::Execute { pid, action } => {
+            if let Some(pid) = pid {
+                session.attach(pid)?;
+            }
+            let value = session.execute(action)?;
+            let quit = value.get("quit") == Some(&Value::Bool(true));
+            emit(&value, json_output);
+            Ok(quit)
+        }
+        SessionCommand::Display { field, text } => {
+            if json_output {
+                emit(&json!({(field):text}), true);
+            } else {
+                print!("{text}");
+            }
+            Ok(false)
+        }
+    }
 }
 fn main() {
     if let Err(error) = run() {

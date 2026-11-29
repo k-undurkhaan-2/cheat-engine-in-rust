@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::{
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio},
     sync::Arc,
     time::Duration,
 };
@@ -83,6 +83,173 @@ fn value(context: &ScriptContext) -> i32 {
     )
     .unwrap();
     i32::from_le_bytes(bytes)
+}
+
+fn interactive_commands(commands: &str, json: bool) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cer"));
+    if json {
+        command.arg("--json");
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        // Match the line endings used by the Windows console and PowerShell pipes.
+        .write_all(commands.replace('\n', "\r\n").as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+fn command_rows(output: &Output) -> Vec<Value> {
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty());
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[test]
+fn cli_interactive_help_and_version_keep_the_session_open() {
+    let output = interactive_commands(
+        "cer --help\n--help\ncer.exe -h\ncer scan --help\nhelp table\ncer.exe --version\n--pid invalid\n--json processes\n--commands nested.txt\nquit\n",
+        true,
+    );
+    let rows = command_rows(&output);
+    assert_eq!(rows.len(), 10);
+    for row in &rows[..3] {
+        assert!(row["help"].as_str().unwrap().contains("Usage: cer"));
+        assert!(row.get("error").is_none());
+    }
+    assert!(
+        rows[3]["help"]
+            .as_str()
+            .unwrap()
+            .contains("Usage: cer scan")
+    );
+    assert!(
+        rows[4]["help"]
+            .as_str()
+            .unwrap()
+            .contains("Usage: cer table")
+    );
+    assert!(rows[5]["version"].as_str().unwrap().starts_with("cer "));
+    assert!(rows[6]["error"].as_str().unwrap().contains("invalid value"));
+    for row in &rows[7..9] {
+        assert!(row["error"].as_str().unwrap().contains("startup options"));
+    }
+    assert_eq!(rows[9]["quit"], true);
+
+    let output = interactive_commands("cer --help\ncer.exe --version\nquit\n", false);
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("cer> Windows process memory scanner and script host"));
+    assert!(text.contains("Usage: cer"));
+    assert!(text.contains("\"quit\": true"));
+    assert!(!text.contains("\"error\""));
+    assert!(!text.contains("\"help\""));
+}
+
+#[test]
+fn cli_interactive_pid_attaches_and_replaces_the_target() {
+    let paths = targets();
+    let mut first = Target::start(&paths[0]);
+    let mut second = Target::start(&paths[1]);
+    let output = interactive_commands(
+        &format!(
+            "--pid {first_pid}\n\
+             read {first_value:X} i32\n\
+             symbol old_value {first_value:X}\n\
+             scan i32 123456 --start {first_value:X} --end {end:X}\n\
+             cer.exe --pid {second_pid}\n\
+             results\n\
+             read old_value i32\n\
+             read {second_value:X} i32\n\
+             cer --pid {first_pid} write {first_value:X} i32 321 --verify\n\
+             read {first_value:X} i32\n\
+             --pid {second_pid} write {second_value:X} i32 654 --verify\n\
+             --pid invalid\n\
+             cer --pid 0 --help\n\
+             read {second_value:X} i32\n\
+             quit\n",
+            first_pid = first.child.id(),
+            second_pid = second.child.id(),
+            first_value = first.address("value"),
+            second_value = second.address("value"),
+            end = first.address("value") + 4,
+        ),
+        true,
+    );
+    let rows = command_rows(&output);
+    assert_eq!(rows.len(), 15);
+    assert_eq!(rows[0]["pid"], first.child.id());
+    assert_eq!(rows[0]["pointer_width"], 8);
+    assert_eq!(rows[1]["value"], "123456");
+    assert_eq!(rows[3]["matches"], 1);
+    assert_eq!(rows[4]["pid"], second.child.id());
+    assert_eq!(rows[4]["pointer_width"], 4);
+    assert!(
+        rows[5]["error"]
+            .as_str()
+            .unwrap()
+            .contains("run scan first")
+    );
+    assert!(rows[6].get("error").is_some());
+    assert_eq!(rows[7]["value"], "123456");
+    assert_eq!(rows[8]["written"], 4);
+    assert_eq!(rows[9]["value"], "321");
+    assert_eq!(rows[10]["written"], 4);
+    assert!(
+        rows[11]["error"]
+            .as_str()
+            .unwrap()
+            .contains("invalid value")
+    );
+    assert!(rows[12].get("help").is_some());
+    assert_eq!(rows[13]["value"], "654");
+    assert_eq!(rows[14]["quit"], true);
+    assert_eq!(first.command("get")["value"], 321);
+    assert_eq!(second.command("get")["value"], 654);
+}
+
+#[test]
+fn cli_batch_accepts_help_and_pid_commands() {
+    let mut target = Target::start(Path::new(env!("CARGO_BIN_EXE_cer-test-target")));
+    let temp = tempfile::tempdir().unwrap();
+    let commands = temp.path().join("commands.txt");
+    std::fs::write(
+        &commands,
+        format!(
+            "cer --help\n--pid {pid}\ncer read {address:X} i32\ncer.exe --pid {pid} write {address:X} i32 777 --verify\nquit\nwrite {address:X} i32 888\n",
+            pid = target.child.id(),
+            address = target.address("value"),
+        ),
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_cer"))
+        .args(["--json", "--commands"])
+        .arg(commands)
+        .output()
+        .unwrap();
+    let rows = command_rows(&output);
+    assert_eq!(rows.len(), 5);
+    assert!(rows[0].get("help").is_some());
+    assert_eq!(rows[1]["pid"], target.child.id());
+    assert_eq!(rows[2]["value"], "123456");
+    assert_eq!(rows[3]["written"], 4);
+    assert_eq!(rows[4]["quit"], true);
+    assert_eq!(target.command("get")["value"], 777);
 }
 
 #[test]

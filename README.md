@@ -60,6 +60,16 @@ wait
 quit
 ```
 
+You can also start `cer.exe` without arguments and attach at the `cer>` prompt
+with `--pid <PID>` or `attach <PID>`. Commands at the prompt and in command files
+accept an optional `cer` or `cer.exe` prefix, so `cer --help`, `--help`,
+`cer scan --help`, and `cer --pid <PID> read <ADDRESS> i32` work there too.
+Help and version requests keep the session open. Selecting a PID uses the same
+attachment path as `attach`: it stops existing freezes and scripts and clears
+the previous scan state before connecting. `--json` and `--commands` are startup
+options; pass them when launching the executable. In JSON sessions, help and
+version responses use the `help` and `version` fields instead of `error`.
+
 Address expressions are hexadecimal by default; use `#12345` for decimal.
 Supported forms include `module.exe+1234`, `"module name.exe"+20`, registered
 symbols, and nested dereferences such as `[[module.exe+100]+20]+8`. CT pointer
