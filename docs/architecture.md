@@ -21,11 +21,20 @@ eligible ranges, and divides them into bounded blocks. Each block includes a
 look-ahead halo so a candidate spanning two blocks is tested exactly once.
 Absolute address alignment applies independently of block boundaries.
 
-Workers reuse buffers and write a block's sampled bytes plus a per-byte-start
-candidate bitmap to a temporary generation directory. Unknown initial scans
-store bytes and bitmaps rather than a materialized address/value record for every
-candidate. Rescans read the previous generation and retain only candidates that
-pass the new predicate. Integer comparisons retain integer precision, including
+Workers reuse bounded buffers and visit aligned candidate positions directly.
+A successful full-block read needs no per-byte validity buffer; partial reads
+use a validity buffer to exclude bytes that were not transferred. Workers build
+a candidate bitmap and choose the smaller of two snapshot formats per block:
+sampled bytes plus the bitmap for dense results, or eight-byte block-relative
+offsets plus actual sampled values for sparse results. Blocks with no candidates
+need no snapshot file. Unknown initial and high-hit-rate scans retain the dense
+format rather than materializing an address/value record for every candidate.
+
+Rescans read the previous generation and retain only candidates that pass the new
+predicate. Blocks without candidates are skipped; other blocks are read in full.
+Sparse snapshots preserve actual values, including float representations and
+wildcard bytes, so comparisons still use the last successful sample. Integer
+comparisons retain integer precision, including
 the full u64 range. Changed/unchanged compares representations, including NaN
 payloads and the sign bit of zero; ordered float scans use numeric comparisons.
 
@@ -39,8 +48,12 @@ temporary directory. Pages contain values sampled in the last completed scan,
 not live rereads.
 
 The configurable buffer budget bounds worker buffers, not the whole process or
-the Windows filesystem cache. Snapshot storage scales with the selected readable
-range; while rescanning, both old and new generations exist on disk. A live
+the Windows filesystem cache. Snapshot storage scales with candidate density and
+the selected readable range; while rescanning, both old and new generations exist
+on disk. `scanned_bytes` describes the logical selected range, including blocks
+without remaining candidates during rescans, not physical memory-read traffic.
+`snapshot_bytes` counts stored file contents, excluding filesystem allocation
+rounding and metadata. A live
 process scan is not an atomic snapshot: the target can change during collection.
 
 ## Lifetime and threading

@@ -6,6 +6,14 @@ workers overlap, so their sum is not the end-to-end `elapsed_seconds` and is not
 CPU time. The diagnostic worker also accepts `--scenario exact-f32`, which seeds
 one `100.0f` value per 64 KiB before timing an exact f32 scan.
 
+For the focused float workload, run `scripts/measure-scans.ps1` from the repository
+root after a Release build. It accepts `-Executable`, `-Label`, `-SizesMiB`,
+`-Scenarios`, `-Repeats`, `-Workers`, and `-Output`, and writes JSON and CSV. When
+measuring a preserved binary from an older build, pass its known commit through
+`-SourceRevision`; the report separately records the current checkout and the
+executable SHA-256. Run measurements serially, without a concurrent build or test
+suite. Preparation, including writing the seeded float values, is excluded.
+
 Build all workspace binaries in Release mode and run the command in the README.
 The standard matrix uses 64 MiB, 256 MiB, and 1 GiB datasets, three repetitions,
 and four scan scenarios: exact u32 value lookup, unknown initial u32 values,

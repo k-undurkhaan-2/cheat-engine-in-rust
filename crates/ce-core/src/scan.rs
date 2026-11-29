@@ -126,6 +126,12 @@ pub struct ScanResult {
     pub value: String,
 }
 #[derive(Clone)]
+enum SnapshotStorage {
+    Empty,
+    Dense,
+    Sparse,
+}
+#[derive(Clone)]
 struct Block {
     base: u64,
     body: usize,
@@ -133,6 +139,8 @@ struct Block {
     matches: u64,
     unreadable: u64,
     timings: ScanTimings,
+    storage: SnapshotStorage,
+    snapshot_bytes: u64,
 }
 struct Generation {
     directory: TempDir,
@@ -380,10 +388,7 @@ impl ScanSession {
             .map(|b| b.expect("completed block"))
             .collect();
         let unreadable_bytes = blocks.iter().map(|b| b.unreadable).sum();
-        let snapshot_bytes: u64 = blocks
-            .iter()
-            .map(|b| (b.read_len + b.body.div_ceil(8)) as u64)
-            .sum();
+        let snapshot_bytes: u64 = blocks.iter().map(|b| b.snapshot_bytes).sum();
         let stats = ScanStats {
             matches: blocks.iter().map(|b| b.matches).sum(),
             scanned_bytes: blocks.iter().map(|b| b.body as u64).sum(),
@@ -461,6 +466,8 @@ impl ScanSession {
                     matches: 0,
                     unreadable: 0,
                     timings: ScanTimings::default(),
+                    storage: SnapshotStorage::Empty,
+                    snapshot_bytes: 0,
                 });
                 base += body as u64;
             }
@@ -477,20 +484,39 @@ impl ScanSession {
             .ok_or_else(|| invalid("no scan results"))?;
         let mut remaining = offset;
         let mut output = Vec::new();
+        if limit == 0 {
+            return Ok(output);
+        }
         for (index, block) in generation.blocks.iter().enumerate() {
             if remaining >= block.matches {
                 remaining -= block.matches;
                 continue;
             }
             let mut file = File::open(block_path(generation.directory.path(), index))?;
+            if matches!(block.storage, SnapshotStorage::Sparse) {
+                let mut records = vec![0; block.snapshot_bytes as usize];
+                file.read_exact(&mut records)?;
+                for record in records.chunks_exact(8 + self.width) {
+                    if remaining > 0 {
+                        remaining -= 1;
+                        continue;
+                    }
+                    if output.len() == limit {
+                        return Ok(output);
+                    }
+                    let i = sparse_offset(record, block, self.width)?;
+                    output.push(ScanResult {
+                        address: block.base + i as u64,
+                        value: self.value_type.format(&record[8..]),
+                    });
+                }
+                continue;
+            }
             let mut data = vec![0; block.read_len];
             let mut mask = vec![0; block.body.div_ceil(8)];
             file.read_exact(&mut data)?;
             file.read_exact(&mut mask)?;
-            for i in 0..block.body {
-                if !bit(&mask, i) {
-                    continue;
-                }
+            for i in candidate_offsets(&mask) {
                 if remaining > 0 {
                     remaining -= 1;
                     continue;
@@ -515,6 +541,97 @@ struct Buffers {
     old: Vec<u8>,
     old_mask: Vec<u8>,
     mask: Vec<u8>,
+    sparse: Vec<u8>,
+}
+
+fn candidate_offsets(mask: &[u8]) -> impl Iterator<Item = usize> + '_ {
+    mask.iter().enumerate().flat_map(|(byte, &bits)| {
+        let mut remaining = bits;
+        std::iter::from_fn(move || {
+            if remaining == 0 {
+                return None;
+            }
+            let bit = remaining.trailing_zeros() as usize;
+            remaining &= remaining - 1;
+            Some(byte * 8 + bit)
+        })
+    })
+}
+
+fn sparse_offset(record: &[u8], block: &Block, width: usize) -> Result<usize> {
+    let offset = usize::try_from(u64::from_le_bytes(
+        record[..8].try_into().expect("offset width"),
+    ))
+    .map_err(|_| invalid("snapshot offset overflow"))?;
+    if offset >= block.body
+        || offset
+            .checked_add(width)
+            .is_none_or(|end| end > block.read_len)
+    {
+        return Err(invalid("snapshot offset outside block"));
+    }
+    Ok(offset)
+}
+
+fn load_previous(
+    directory: &Path,
+    index: usize,
+    block: &Block,
+    width: usize,
+    b: &mut Buffers,
+) -> Result<()> {
+    let mut file = File::open(block_path(directory, index))?;
+    b.old.resize(block.read_len, 0);
+    b.old_mask.resize(block.body.div_ceil(8), 0);
+    match block.storage {
+        SnapshotStorage::Dense => {
+            file.read_exact(&mut b.old)?;
+            file.read_exact(&mut b.old_mask)?;
+        }
+        SnapshotStorage::Sparse => {
+            b.old_mask.fill(0);
+            b.sparse.resize(block.snapshot_bytes as usize, 0);
+            file.read_exact(&mut b.sparse)?;
+            for record in b.sparse.chunks_exact(8 + width) {
+                let i = sparse_offset(record, block, width)?;
+                b.old[i..i + width].copy_from_slice(&record[8..]);
+                set_bit(&mut b.old_mask, i);
+            }
+        }
+        SnapshotStorage::Empty => return Err(invalid("empty snapshot has no file")),
+    }
+    Ok(())
+}
+
+fn save_snapshot(
+    directory: &Path,
+    index: usize,
+    width: usize,
+    matches: u64,
+    b: &mut Buffers,
+) -> Result<(SnapshotStorage, u64)> {
+    if matches == 0 {
+        return Ok((SnapshotStorage::Empty, 0));
+    }
+    let dense_bytes = (b.data.len() + b.mask.len()) as u64;
+    let sparse_bytes = matches.saturating_mul((8 + width) as u64);
+    let mut file = File::create(block_path(directory, index))?;
+    let (storage, bytes) = if sparse_bytes < dense_bytes {
+        b.sparse.clear();
+        b.sparse.reserve(sparse_bytes as usize);
+        for i in candidate_offsets(&b.mask) {
+            b.sparse.extend_from_slice(&(i as u64).to_le_bytes());
+            b.sparse.extend_from_slice(&b.data[i..i + width]);
+        }
+        file.write_all(&b.sparse)?;
+        (SnapshotStorage::Sparse, sparse_bytes)
+    } else {
+        file.write_all(&b.data)?;
+        file.write_all(&b.mask)?;
+        (SnapshotStorage::Dense, dense_bytes)
+    };
+    file.flush()?;
+    Ok((storage, bytes))
 }
 #[allow(clippy::too_many_arguments)]
 fn process_block(
@@ -530,15 +647,21 @@ fn process_block(
     b: &mut Buffers,
 ) -> Result<Block> {
     cancel.check()?;
+    if previous.is_some() && block.matches == 0 {
+        return Ok(Block {
+            unreadable: 0,
+            timings: ScanTimings::default(),
+            ..block.clone()
+        });
+    }
     let read_started = Instant::now();
     b.data.resize(block.read_len, 0);
-    b.data.fill(0);
-    b.valid.resize(block.read_len, 0);
-    b.valid.fill(0);
-    match memory.read_into(block.base, &mut b.data) {
-        Ok(count) if count == block.read_len => b.valid.fill(1),
+    let all_read = match memory.read_into(block.base, &mut b.data) {
+        Ok(count) if count == block.read_len => true,
         Err(Error::ProcessExited) => return Err(Error::ProcessExited),
         _ => {
+            b.valid.resize(block.read_len, 0);
+            b.valid.fill(0);
             let mut offset = 0;
             while offset < block.read_len {
                 cancel.check()?;
@@ -554,34 +677,32 @@ fn process_block(
                 b.valid[offset..offset + count].fill(1);
                 offset += size;
             }
+            false
         }
-    }
+    };
     let read_seconds = read_started.elapsed().as_secs_f64();
     let snapshot_started = Instant::now();
     let mask_len = block.body.div_ceil(8);
     b.mask.resize(mask_len, 0);
     b.mask.fill(0);
     if let Some(previous) = previous {
-        b.old.resize(block.read_len, 0);
-        b.old_mask.resize(mask_len, 0);
-        let mut file = File::open(block_path(previous, index))?;
-        file.read_exact(&mut b.old)?;
-        file.read_exact(&mut b.old_mask)?;
+        load_previous(previous, index, block, predicate.width, b)?;
     }
     let snapshot_read_seconds = snapshot_started.elapsed().as_secs_f64();
     let match_started = Instant::now();
     let mut matches = 0;
-    for i in 0..block.body {
-        if i % 65536 == 0 {
+    let first_offset = (alignment as u64 - block.base % alignment as u64) % alignment as u64;
+    for (ordinal, i) in (first_offset as usize..block.body)
+        .step_by(alignment)
+        .enumerate()
+    {
+        if ordinal % 16384 == 0 {
             cancel.check()?;
         }
-        if !(block.base + i as u64).is_multiple_of(alignment as u64)
-            || i + predicate.width > block.read_len
-            || (previous.is_some() && !bit(&b.old_mask, i))
-        {
+        if i + predicate.width > block.read_len || (previous.is_some() && !bit(&b.old_mask, i)) {
             continue;
         }
-        if b.valid[i..i + predicate.width].contains(&0) {
+        if !all_read && b.valid[i..i + predicate.width].contains(&0) {
             continue;
         }
         let old = if previous.is_some() {
@@ -596,13 +717,16 @@ fn process_block(
     }
     let match_seconds = match_started.elapsed().as_secs_f64();
     let snapshot_started = Instant::now();
-    let mut file = File::create(block_path(output, index))?;
-    file.write_all(&b.data)?;
-    file.write_all(&b.mask)?;
-    file.flush()?;
+    let (storage, snapshot_bytes) = save_snapshot(output, index, predicate.width, matches, b)?;
     Ok(Block {
         matches,
-        unreadable: b.valid[..block.body].iter().filter(|v| **v == 0).count() as u64,
+        unreadable: if all_read {
+            0
+        } else {
+            b.valid[..block.body].iter().filter(|v| **v == 0).count() as u64
+        },
+        storage,
+        snapshot_bytes,
         timings: ScanTimings {
             read_seconds,
             match_seconds,

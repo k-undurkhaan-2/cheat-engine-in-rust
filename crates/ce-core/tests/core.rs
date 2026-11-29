@@ -2,7 +2,7 @@ use ce_core::*;
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -13,6 +13,8 @@ struct Mock {
     alive: AtomicBool,
     hole: Mutex<Option<std::ops::Range<u64>>>,
     cancel_after_read: Mutex<Option<Cancellation>>,
+    read_calls: AtomicUsize,
+    partial_limit: AtomicUsize,
 }
 impl Mock {
     fn new(data: Vec<u8>) -> Arc<Self> {
@@ -22,6 +24,8 @@ impl Mock {
             alive: AtomicBool::new(true),
             hole: Mutex::new(None),
             cancel_after_read: Mutex::new(None),
+            read_calls: AtomicUsize::new(0),
+            partial_limit: AtomicUsize::new(usize::MAX),
         })
     }
 }
@@ -53,6 +57,7 @@ impl MemoryAccess for Mock {
         }])
     }
     fn read_into(&self, address: u64, buffer: &mut [u8]) -> Result<usize> {
+        self.read_calls.fetch_add(1, Ordering::Relaxed);
         if !self.is_alive() {
             return Err(Error::ProcessExited);
         }
@@ -82,11 +87,21 @@ impl MemoryAccess for Mock {
                 transferred: 0,
             });
         }
-        buffer.copy_from_slice(&data[offset..end]);
+        let count = buffer.len().min(self.partial_limit.load(Ordering::Relaxed));
+        buffer[..count].copy_from_slice(&data[offset..offset + count]);
         if let Some(cancel) = self.cancel_after_read.lock().unwrap().as_ref() {
             cancel.cancel();
         }
-        Ok(buffer.len())
+        if count < buffer.len() {
+            Err(Error::Memory {
+                operation: "read",
+                address,
+                code: 299,
+                transferred: count,
+            })
+        } else {
+            Ok(count)
+        }
     }
     fn write(&self, address: u64, bytes: &[u8]) -> Result<usize> {
         let offset = (address - 0x1000) as usize;
@@ -271,7 +286,8 @@ fn cross_block_unaligned_strings_and_wildcards() {
         let mut data = vec![0; 1024];
         data[127..127 + bytes.len()].copy_from_slice(&bytes);
         let root = tempfile::tempdir().unwrap();
-        let mut scan = ScanSession::new(Mock::new(data), ty, options(root.path(), 4));
+        let memory = Mock::new(data);
+        let mut scan = ScanSession::new(memory.clone(), ty, options(root.path(), 4));
         assert_eq!(
             scan.first(ScanQuery::exact(text), &Cancellation::default())
                 .unwrap()
@@ -279,6 +295,21 @@ fn cross_block_unaligned_strings_and_wildcards() {
             1
         );
         assert_eq!(scan.page(0, 1).unwrap()[0].address, 0x107f);
+        assert_eq!(scan.stats().unwrap().snapshot_bytes, 8 + bytes.len() as u64);
+        assert_eq!(
+            scan.next(ScanQuery::exact(text), &Cancellation::default())
+                .unwrap()
+                .matches,
+            1
+        );
+        assert_eq!(scan.page(0, 1).unwrap()[0].value, ty.format(&bytes));
+        memory.write(0x107f, &[0]).unwrap();
+        assert_eq!(
+            scan.next(ScanQuery::exact(text), &Cancellation::default())
+                .unwrap()
+                .matches,
+            0
+        );
     }
 }
 #[test]
@@ -318,6 +349,264 @@ fn cancellation_during_collection_preserves_completed_results() {
     ));
     assert_eq!(scan.stats().unwrap().matches, 4096);
     assert_eq!(scan.page(0, 1).unwrap()[0].value, "7");
+}
+
+#[test]
+fn sparse_snapshots_preserve_paging_and_consecutive_comparisons() {
+    for workers in [1, 4] {
+        let mut data = vec![0; 256 * 1024];
+        let offsets = [16, 65540, 131080];
+        for offset in offsets {
+            data[offset..offset + 4].copy_from_slice(&100_f32.to_le_bytes());
+        }
+        let memory = Mock::new(data);
+        let root = tempfile::tempdir().unwrap();
+        let mut opts = options(root.path(), workers);
+        opts.chunk_size = 64 * 1024;
+        let mut scan = ScanSession::new(memory.clone(), ValueType::F32, opts);
+        let cancel = Cancellation::default();
+        let first = scan.first(ScanQuery::exact("100"), &cancel).unwrap();
+        assert!(first.complete);
+        assert_eq!(first.matches, 3);
+        assert_eq!(first.snapshot_bytes, 36);
+        assert!(scan.page(0, 0).unwrap().is_empty());
+        assert_eq!(
+            scan.page(1, 1).unwrap()[0].address,
+            0x1000 + offsets[1] as u64
+        );
+        assert!(scan.page(3, 10).unwrap().is_empty());
+        for (offset, value) in offsets.into_iter().zip([101_f32, 102.0, 99.0]) {
+            memory
+                .write(0x1000 + offset as u64, &value.to_le_bytes())
+                .unwrap();
+        }
+        // New matches outside the previous candidates must not enter a rescan.
+        memory
+            .write(0x1000 + 196608, &100_f32.to_le_bytes())
+            .unwrap();
+        let next = scan
+            .next(ScanQuery::mode(ScanMode::Increased), &cancel)
+            .unwrap();
+        assert_eq!(next.matches, 2);
+        assert_eq!(next.snapshot_bytes, 24);
+        assert_eq!(next.peak_snapshot_bytes, 60);
+        assert_eq!(
+            scan.page(0, 10)
+                .unwrap()
+                .iter()
+                .map(|r| r.value.as_str())
+                .collect::<Vec<_>>(),
+            ["101", "102"]
+        );
+        assert_eq!(
+            scan.next(ScanQuery::mode(ScanMode::Unchanged), &cancel)
+                .unwrap()
+                .matches,
+            2
+        );
+        let before = scan.page(0, 10).unwrap();
+        *memory.cancel_after_read.lock().unwrap() = Some(cancel.clone());
+        assert!(matches!(
+            scan.next(ScanQuery::mode(ScanMode::Unchanged), &cancel),
+            Err(Error::Cancelled)
+        ));
+        assert_eq!(scan.page(0, 10).unwrap()[0].value, before[0].value);
+        *memory.cancel_after_read.lock().unwrap() = None;
+        cancel.reset();
+        let blocked = root.path().join("not-a-directory");
+        std::fs::write(&blocked, b"x").unwrap();
+        scan.options.snapshot_root = blocked;
+        assert!(
+            scan.next(ScanQuery::mode(ScanMode::Unchanged), &cancel)
+                .is_err()
+        );
+        assert_eq!(scan.stats().unwrap().snapshot_bytes, 24);
+        assert_eq!(scan.page(0, 10).unwrap()[1].value, "102");
+    }
+}
+
+#[test]
+fn dense_snapshots_shrink_to_sparse_and_empty_without_losing_history() {
+    let memory = Mock::new(vec![0; 32768]);
+    let root = tempfile::tempdir().unwrap();
+    let mut opts = options(root.path(), 2);
+    opts.chunk_size = 4096;
+    let mut scan = ScanSession::new(memory.clone(), ValueType::I32, opts);
+    let cancel = Cancellation::default();
+    let first = scan
+        .first(ScanQuery::mode(ScanMode::Unknown), &cancel)
+        .unwrap();
+    assert_eq!(first.matches, 8192);
+    assert!(first.snapshot_bytes > 32768);
+    memory.write(0x1000 + 16384, &10_i32.to_le_bytes()).unwrap();
+    let next = scan
+        .next(ScanQuery::mode(ScanMode::Changed), &cancel)
+        .unwrap();
+    assert_eq!(next.matches, 1);
+    assert_eq!(next.snapshot_bytes, 12);
+    memory.write(0x1000 + 16384, &11_i32.to_le_bytes()).unwrap();
+    assert_eq!(
+        scan.next(ScanQuery::mode(ScanMode::Increased), &cancel)
+            .unwrap()
+            .matches,
+        1
+    );
+    assert_eq!(scan.page(0, 1).unwrap()[0].value, "11");
+    let empty = scan
+        .next(ScanQuery::mode(ScanMode::Decreased), &cancel)
+        .unwrap();
+    assert_eq!(empty.matches, 0);
+    assert_eq!(empty.snapshot_bytes, 0);
+    let reads = memory.read_calls.load(Ordering::Relaxed);
+    assert_eq!(
+        scan.next(ScanQuery::exact("0"), &cancel).unwrap().matches,
+        0
+    );
+    assert_eq!(memory.read_calls.load(Ordering::Relaxed), reads);
+    assert!(scan.page(0, 10).unwrap().is_empty());
+    memory.alive.store(false, Ordering::Relaxed);
+    assert!(matches!(
+        scan.next(ScanQuery::exact("0"), &cancel),
+        Err(Error::ProcessExited)
+    ));
+}
+
+#[test]
+fn sparse_float_values_preserve_signed_zero_and_epsilon_matches() {
+    let mut data: Vec<u8> = [f32::NAN; 1024]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    data[4..8].copy_from_slice(&(-0.0_f32).to_le_bytes());
+    data[12..16].copy_from_slice(&0.0_f32.to_le_bytes());
+    data[20..24].copy_from_slice(&1.01_f32.to_le_bytes());
+    let memory = Mock::new(data);
+    let root = tempfile::tempdir().unwrap();
+    let mut opts = options(root.path(), 1);
+    opts.chunk_size = 4096;
+    let mut scan = ScanSession::new(memory.clone(), ValueType::F32, opts);
+    let cancel = Cancellation::default();
+    assert_eq!(
+        scan.first(ScanQuery::exact("0"), &cancel)
+            .unwrap()
+            .snapshot_bytes,
+        24
+    );
+    memory.write(0x1004, &0_f32.to_le_bytes()).unwrap();
+    assert_eq!(
+        scan.next(ScanQuery::mode(ScanMode::Changed), &cancel)
+            .unwrap()
+            .matches,
+        1
+    );
+    assert_eq!(scan.page(0, 1).unwrap()[0].address, 0x1004);
+    let mut approximate = ScanQuery::exact("1");
+    approximate.epsilon = 0.02;
+    assert_eq!(scan.first(approximate, &cancel).unwrap().matches, 1);
+    assert_eq!(
+        scan.next(ScanQuery::mode(ScanMode::Unchanged), &cancel)
+            .unwrap()
+            .matches,
+        1
+    );
+    assert_eq!(scan.page(0, 1).unwrap()[0].value, "1.01");
+}
+
+#[test]
+fn sparse_cross_block_values_use_absolute_alignment() {
+    let mut data = vec![0; 511];
+    for offset in [2, 128, 254, 380] {
+        data[offset..offset + 4].copy_from_slice(&100_f32.to_le_bytes());
+    }
+    let expected: Vec<u64> = data
+        .windows(4)
+        .enumerate()
+        .filter(|(i, v)| (0x1000 + *i) % 3 == 0 && *v == 100_f32.to_le_bytes())
+        .map(|(i, _)| 0x1000 + i as u64)
+        .collect();
+    for workers in [1, 4] {
+        let root = tempfile::tempdir().unwrap();
+        let mut opts = options(root.path(), workers);
+        opts.chunk_size = 127;
+        opts.start = 0x1001;
+        opts.alignment = Some(3);
+        let memory = Mock::new(data.clone());
+        let mut scan = ScanSession::new(memory.clone(), ValueType::F32, opts);
+        let cancel = Cancellation::default();
+        assert_eq!(
+            scan.first(ScanQuery::exact("100"), &cancel)
+                .unwrap()
+                .matches,
+            expected.len() as u64
+        );
+        assert_eq!(
+            scan.page(0, 10)
+                .unwrap()
+                .iter()
+                .map(|r| r.address)
+                .collect::<Vec<_>>(),
+            expected
+        );
+        memory.write(expected[1], &101_f32.to_le_bytes()).unwrap();
+        assert_eq!(
+            scan.next(ScanQuery::mode(ScanMode::Changed), &cancel)
+                .unwrap()
+                .matches,
+            1
+        );
+        assert_eq!(scan.page(0, 1).unwrap()[0].address, expected[1]);
+    }
+}
+
+#[test]
+fn reused_read_buffers_never_turn_unreadable_bytes_into_matches() {
+    let memory = Mock::new(vec![7; 16384]);
+    *memory.hole.lock().unwrap() = Some(0x3000..0x5000);
+    let root = tempfile::tempdir().unwrap();
+    let mut opts = options(root.path(), 1);
+    opts.chunk_size = 8192;
+    let mut scan = ScanSession::new(memory.clone(), ValueType::U8, opts);
+    let first = scan
+        .first(ScanQuery::exact("7"), &Cancellation::default())
+        .unwrap();
+    assert_eq!(first.matches, 8192);
+    assert_eq!(first.unreadable_bytes, 8192);
+    assert!(!first.complete);
+    assert_eq!(scan.page(8191, 2).unwrap().len(), 1);
+}
+
+#[test]
+fn partial_page_transfers_only_publish_valid_sparse_candidates() {
+    let mut data = vec![0; 8192];
+    for offset in [0, 2048, 4096, 6144] {
+        data[offset..offset + 4].copy_from_slice(&100_f32.to_le_bytes());
+    }
+    let memory = Mock::new(data);
+    memory.partial_limit.store(1024, Ordering::Relaxed);
+    let root = tempfile::tempdir().unwrap();
+    let mut opts = options(root.path(), 1);
+    opts.chunk_size = 8192;
+    let mut scan = ScanSession::new(memory.clone(), ValueType::F32, opts);
+    let cancel = Cancellation::default();
+    let first = scan.first(ScanQuery::exact("100"), &cancel).unwrap();
+    assert_eq!(first.matches, 2);
+    assert_eq!(first.unreadable_bytes, 6144);
+    assert_eq!(first.snapshot_bytes, 24);
+    assert_eq!(
+        scan.page(0, 10)
+            .unwrap()
+            .iter()
+            .map(|r| r.address)
+            .collect::<Vec<_>>(),
+        [0x1000, 0x2000]
+    );
+    memory.partial_limit.store(usize::MAX, Ordering::Relaxed);
+    let next = scan
+        .next(ScanQuery::mode(ScanMode::Unchanged), &cancel)
+        .unwrap();
+    assert_eq!(next.matches, 2);
+    assert_eq!(next.unreadable_bytes, 0);
+    assert!(!next.complete);
 }
 
 #[test]

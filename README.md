@@ -98,9 +98,10 @@ Windows paths with **single quotes** to preserve backslashes. Use `cer --help`,
 - Scan filters include range, module, writable/executable status, region kind,
   and alignment. Numeric alignment defaults to the type width; `--alignment 1`
   enables unaligned scanning. `--epsilon` specifies absolute float tolerance.
-- Snapshot data and candidate bitmaps live in temporary files. The default is up
-  to four workers and a 256 MiB scanner buffer budget. Results are paginated and
-  do not allocate a vector containing every matching address.
+- Snapshots use compact offsets and sampled values for sparse results, and raw
+  bytes plus candidate bitmaps for dense results. Empty blocks need no file.
+  The default is up to four workers and a 256 MiB scanner buffer budget. Results
+  are paginated and do not allocate a vector containing every matching address.
 - `sdk/cer.hpp` defines the versioned C++ ABI and typed helpers. Both modes load
   the same DLL and call the same entry point. The isolated host accesses the
   target through a duplicated process handle, avoiding per-read IPC.
@@ -125,6 +126,13 @@ scans, plus both native execution modes with scalar and batched memory reads.
 Compilation and execution timings are separate. See [benchmark methodology and
 baseline](docs/benchmark.md). Relative performance against Cheat Engine is not
 claimed by this release.
+
+For a focused exact-float measurement with one `100.0f` per 64 KiB, run
+`.\scripts\measure-scans.ps1`. It records three repetitions at each standard size,
+including executable SHA-256, source revision, resource counters, and scan phase
+timings. Normal `scan`/`next` output also includes `worker_timings`: read, match,
+and snapshot wall seconds summed across workers. These overlapping times help
+locate a bottleneck and must not be added together as end-to-end or CPU time.
 
 Phase 1 excludes GUI functionality, Linux, full Auto Assembler, debugger/driver
 features, and code execution inside the target process.

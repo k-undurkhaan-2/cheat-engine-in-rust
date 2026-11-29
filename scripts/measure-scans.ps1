@@ -1,6 +1,7 @@
 param(
     [string]$Executable = "$PSScriptRoot\..\target\release\cer.exe",
     [string]$Label = 'scan-measurement',
+    [string]$SourceRevision = '',
     [int[]]$SizesMiB = @(64, 256, 1024),
     [ValidateSet('exact', 'exact-f32', 'unknown', 'changed', 'dense')]
     [string[]]$Scenarios = @('exact-f32'),
@@ -14,11 +15,13 @@ $executablePath = (Resolve-Path -LiteralPath $Executable).Path
 $outputPath = [System.IO.Path]::GetFullPath($Output)
 $revision = git -C "$PSScriptRoot\.." rev-parse HEAD
 $dirty = @(git -C "$PSScriptRoot\.." status --porcelain).Count -gt 0
+if (-not $SourceRevision) { $SourceRevision = $revision }
 $report = [ordered]@{
     schema_version = 1
     label = $Label
-    source_revision = $revision
-    source_dirty_at_start = $dirty
+    source_revision = $SourceRevision
+    checkout_revision = $revision
+    checkout_dirty_at_start = $dirty
     executable_sha256 = (Get-FileHash -LiteralPath $executablePath -Algorithm SHA256).Hash
     started_at = (Get-Date).ToString('o')
     host = $env:COMPUTERNAME
@@ -34,6 +37,14 @@ $rows = [System.Collections.Generic.List[object]]::new()
 foreach ($sizeMiB in $SizesMiB) {
     if ($sizeMiB -lt 1) { throw 'Dataset size must be positive' }
     foreach ($scenario in $Scenarios) {
+        $length = [uint64]$sizeMiB * 1024 * 1024
+        $expectedMatches = switch ($scenario) {
+            'exact' { 1 }
+            'exact-f32' { $length / (64 * 1024) }
+            'unknown' { $length / 4 }
+            'changed' { $length / 4096 }
+            'dense' { $length - 29 }
+        }
         for ($repeat = 1; $repeat -le $Repeats; $repeat++) {
             Write-Host "$Label`: $sizeMiB MiB $scenario, repetition $repeat/$Repeats"
             $raw = & $executablePath --json bench-worker --size $sizeMiB --scenario $scenario --workers $Workers
@@ -41,6 +52,9 @@ foreach ($sizeMiB in $SizesMiB) {
             $sample = ($raw -join "`n") | ConvertFrom-Json
             if (-not $sample.stats.complete -or $sample.stats.unreadable_bytes -ne 0) {
                 throw "Incomplete benchmark scan: $scenario"
+            }
+            if ($sample.stats.matches -ne $expectedMatches) {
+                throw "Unexpected result count: $scenario, expected $expectedMatches, got $($sample.stats.matches)"
             }
             $sample | Add-Member -NotePropertyName repeat -NotePropertyValue $repeat
             $rows.Add($sample)
