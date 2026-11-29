@@ -8,6 +8,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sdk" / "python"))
 from cer_snapshot import Dataset
+from analyze import address_file, changes, features
 
 
 def main():
@@ -66,6 +67,15 @@ def main():
                             second = list(dataset.iter_samples(1))
                             assert second[0]["address"] == f"0x{base if sampling == 'fixed' else base+4:016X}"
                             assert second[0]["bytes"] == ("00000080" if sampling == "fixed" else "40e20100")
+                        if mode != "memory-regions":
+                            comparison = changes(dataset, 0, 1)
+                            assert comparison["value_changes"] == (1 if sampling == "fixed" else 0)
+                            assert comparison["added"] == (0 if sampling == "fixed" else 1)
+                        if mode == "candidate-windows":
+                            assert next(f for f in features(dataset, 0, 8, 12, 10) if f["offset"] == 0)["samples"] == 1
+                        address_path = root / "addresses.jsonl"
+                        assert address_file(dataset, 0, address_path, 10)["records"] == 1
+                        assert json.loads(address_path.read_text(encoding="utf-8"))["address"] == f"0x{base:016X}"
                 corrupt = Dataset(root / "exact-pool-fixed.cersnap")
                 with (corrupt.directory(0) / "pool.bin").open("r+b") as file:
                     file.write(b"broken")

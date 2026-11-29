@@ -623,6 +623,8 @@ fn validate_blocks(dir: &Path, frame: &SnapshotFrame, cancel: &Cancellation) -> 
 
 #[derive(Debug, Default, serde::Serialize)]
 pub struct SnapshotDiffStats {
+    /// Pool/window statistics count records; region statistics count byte addresses.
+    pub unit: String,
     pub added: u64,
     pub removed: u64,
     pub unconfirmed: u64,
@@ -630,6 +632,21 @@ pub struct SnapshotDiffStats {
     pub unchanged: u64,
     pub same_process: bool,
 }
+
+fn sample_values_differ(a: &SnapshotSample, b: &SnapshotSample) -> bool {
+    // Invalid payload bytes are placeholders, not observed numerical zeroes.
+    (a.bytes.len() != b.bytes.len() && a.value.is_some() && b.value.is_some())
+        || a.bytes
+            .as_bytes()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .zip(b.bytes.as_bytes().as_chunks::<2>().0)
+            .zip(a.valid.as_bytes().as_chunks::<2>().0)
+            .zip(b.valid.as_bytes().as_chunks::<2>().0)
+            .any(|(((a, b), av), bv)| av == b"01" && bv == b"01" && a != b)
+}
+
 pub fn diff_snapshots(
     left: &SnapshotReader,
     left_frame: u64,
@@ -644,6 +661,9 @@ pub fn diff_snapshots(
     let rm = right.frame(right_frame)?;
     if lm.mode != rm.mode {
         return Err(invalid("diff modes must match"));
+    }
+    if lm.mode == SnapshotMode::MemoryRegions {
+        return diff_regions(left, left_frame, right, right_frame, writer, cancel);
     }
     let temp = tempfile::tempdir()?;
     for (name, reader, index, meta) in [
@@ -687,6 +707,7 @@ pub fn diff_snapshots(
     let mut a = next(&mut l, &mut lk)?;
     let mut b = next(&mut r, &mut rk)?;
     let mut stats = SnapshotDiffStats {
+        unit: "records".into(),
         same_process: left.manifest.identity == right.manifest.identity,
         ..Default::default()
     };
@@ -731,7 +752,7 @@ pub fn diff_snapshots(
                 if old.address != new.address {
                     changes.push("address");
                 }
-                if old.bytes != new.bytes {
+                if sample_values_differ(&old, &new) {
                     changes.push("value");
                 }
                 if old.valid != new.valid
@@ -763,6 +784,142 @@ pub fn diff_snapshots(
         if let Some(event) = event {
             serde_json::to_writer(&mut *writer, &event).map_err(json_error)?;
             writer.write_all(b"\n")?;
+        }
+    }
+    Ok(stats)
+}
+
+fn region_sample(
+    block: &SnapshotBlock,
+    offset: usize,
+    data: &[u8],
+    valid: &[u8],
+) -> Result<SnapshotSample> {
+    let address = block.base + offset as u64;
+    Ok(SnapshotSample {
+        key: format!("block:{address:016X}"),
+        address,
+        value_type: ValueType::Bytes,
+        bytes: hex_bytes(data),
+        valid: hex_bytes(valid),
+        value: valid.iter().all(|b| *b != 0).then(|| hex_bytes(data)),
+        matches: None,
+        source: serde_json::to_value(block).map_err(json_error)?,
+        window_start: address,
+        window_length: data.len() as u64,
+        window_sha256: None,
+        window_validity_sha256: None,
+    })
+}
+
+fn diff_regions(
+    left: &SnapshotReader,
+    li: u64,
+    right: &SnapshotReader,
+    ri: u64,
+    writer: &mut impl Write,
+    cancel: &Cancellation,
+) -> Result<SnapshotDiffStats> {
+    let lm = left.frame(li)?;
+    let rm = right.frame(ri)?;
+    let mut l = DataCursor::new(&left.directory(li)?, lm.chunk_size)?;
+    let mut r = DataCursor::new(&right.directory(ri)?, rm.chunk_size)?;
+    l.next()?;
+    r.next()?;
+    let (mut lo, mut ro) = (0, 0);
+    let mut stats = SnapshotDiffStats {
+        unit: "bytes".into(),
+        same_process: left.manifest.identity == right.manifest.identity,
+        ..Default::default()
+    };
+    while l.block.is_some() || r.block.is_some() {
+        cancel.check()?;
+        let la = l.block.as_ref().map(|b| b.base + lo as u64);
+        let ra = r.block.as_ref().map(|b| b.base + ro as u64);
+        // Limit normalized output spans independently of either physical block size.
+        let cap = 1024 * 1024;
+        let event = match (la, ra) {
+            (Some(a), Some(b)) if a == b => {
+                let n = (l.bytes.len() - lo).min(r.bytes.len() - ro).min(cap);
+                let mut value_changed = false;
+                let mut validity_changed = false;
+                let mut changed = 0;
+                for i in 0..n {
+                    let validity = l.flags[lo + i] != r.flags[ro + i];
+                    let value = l.flags[lo + i] != 0
+                        && r.flags[ro + i] != 0
+                        && l.bytes[lo + i] != r.bytes[ro + i];
+                    changed += u64::from(validity || value);
+                    value_changed |= value;
+                    validity_changed |= validity;
+                }
+                stats.changed += changed;
+                stats.unchanged += n as u64 - changed;
+                let event = if changed != 0 {
+                    let mut changes = Vec::new();
+                    if value_changed {
+                        changes.push("value");
+                    }
+                    if validity_changed {
+                        changes.push("validity");
+                    }
+                    Some(
+                        serde_json::json!({"kind":"changed","changes":changes,"changed_bytes":changed,
+                        "before":region_sample(l.block.as_ref().unwrap(),lo,&l.bytes[lo..lo+n],&l.flags[lo..lo+n])?,
+                        "after":region_sample(r.block.as_ref().unwrap(),ro,&r.bytes[ro..ro+n],&r.flags[ro..ro+n])?}),
+                    )
+                } else {
+                    None
+                };
+                lo += n;
+                ro += n;
+                event
+            }
+            (Some(a), b) if b.is_none_or(|b| a < b) => {
+                let gap = b.map_or(u64::MAX, |b| b - a);
+                let n = (l.bytes.len() - lo)
+                    .min(cap)
+                    .min(gap.min(usize::MAX as u64) as usize);
+                let kind = if rm.stats.discovery_complete {
+                    stats.removed += n as u64;
+                    "removed"
+                } else {
+                    stats.unconfirmed += n as u64;
+                    "unconfirmed"
+                };
+                let event = serde_json::json!({"kind":kind,"before":region_sample(l.block.as_ref().unwrap(),lo,&l.bytes[lo..lo+n],&l.flags[lo..lo+n])?});
+                lo += n;
+                Some(event)
+            }
+            (a, Some(b)) => {
+                let gap = a.map_or(u64::MAX, |a| a - b);
+                let n = (r.bytes.len() - ro)
+                    .min(cap)
+                    .min(gap.min(usize::MAX as u64) as usize);
+                let kind = if lm.stats.discovery_complete {
+                    stats.added += n as u64;
+                    "added"
+                } else {
+                    stats.unconfirmed += n as u64;
+                    "newly-observed"
+                };
+                let event = serde_json::json!({"kind":kind,"after":region_sample(r.block.as_ref().unwrap(),ro,&r.bytes[ro..ro+n],&r.flags[ro..ro+n])?});
+                ro += n;
+                Some(event)
+            }
+            _ => unreachable!(),
+        };
+        if let Some(event) = event {
+            serde_json::to_writer(&mut *writer, &event).map_err(json_error)?;
+            writer.write_all(b"\n")?;
+        }
+        if l.block.is_some() && lo == l.bytes.len() {
+            l.next()?;
+            lo = 0;
+        }
+        if r.block.is_some() && ro == r.bytes.len() {
+            r.next()?;
+            ro = 0;
         }
     }
     Ok(stats)

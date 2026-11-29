@@ -147,5 +147,5 @@ timings. Normal `scan`/`next` output also includes `worker_timings`: read, match
 and snapshot wall seconds summed across workers. These overlapping times help
 locate a bottleneck and must not be added together as end-to-end or CPU time.
 
-Phase 1 excludes GUI functionality, Linux, full Auto Assembler, debugger/driver
+The current scope excludes GUI functionality, Linux, full Auto Assembler, debugger/driver
 features, and code execution inside the target process.

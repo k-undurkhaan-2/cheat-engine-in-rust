@@ -1,4 +1,4 @@
-# Phase 1 compatibility
+# Compatibility
 
 ## Cheat Tables
 

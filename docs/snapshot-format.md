@@ -70,7 +70,10 @@ seed selection and scan bytes; later frames only add sampled pool data and times
 
 `discovery.bin` is a stream of `(u64 address, W original bytes)` pairs with the
 scan's immutable type/query/options/start/end times. These are historical scan
-observations, distinct from subsequent pool/window rereads. `scan-blocks.jsonl`
+observations, distinct from subsequent pool/window rereads.
+An exported pool source's `sampled_us` is the end of its scan/frame observation
+interval, not an assertion of an instantaneous sample; use the recorded scan or
+read-block intervals for temporal analysis. `scan-blocks.jsonl`
 lists each actual scan block with base, read length, time range and unreadable
 body-byte count. Read lengths can include cross-block lookahead. `reads.jsonl`
 lists fixed-pool reread batches with base, length and start/end times; batches can

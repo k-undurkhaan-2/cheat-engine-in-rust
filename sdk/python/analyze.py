@@ -1,6 +1,7 @@
 """Offline address-set/value-change analysis and candidate field-offset features."""
 import argparse
 import collections
+from contextlib import closing
 import json
 import math
 import sqlite3
@@ -13,8 +14,10 @@ from cer_snapshot import Dataset
 
 def changes(dataset, first, last):
     """External-memory join: SQLite keeps large address sets off the Python heap."""
+    if dataset.frame(first)["mode"] == "memory-regions":
+        raise ValueError("use cer snapshot diff for address-aligned region comparison; this example joins candidate keys")
     with tempfile.TemporaryDirectory(prefix="cer-analysis-") as temp:
-        with sqlite3.connect(Path(temp) / "sets.db") as db:
+        with closing(sqlite3.connect(Path(temp) / "sets.db")) as db:
             db.execute("PRAGMA cache_size=-8192")
             db.execute("CREATE TABLE a (key TEXT PRIMARY KEY, address TEXT, bytes TEXT, valid TEXT, matched INTEGER)")
             db.execute("CREATE TABLE b (key TEXT PRIMARY KEY, address TEXT, bytes TEXT, valid TEXT, matched INTEGER)")
@@ -63,19 +66,44 @@ def features(dataset, frame, before, after, limit):
     return [{"offset": offset, **counts} for offset, counts in sorted(counters.items())]
 
 
+def address_file(dataset, frame, output, limit):
+    """Feed selected candidate identities back to a fixed/rediscovered file source."""
+    count = 0
+    with Path(output).open("w", encoding="utf-8") as file:
+        for sample in dataset.iter_samples(frame):
+            if count >= limit:
+                break
+            if int(sample["address"], 16) == (1 << 64) - 1:
+                continue
+            # An external algorithm can filter/rank samples here before writing.
+            row = {"id": sample["key"], "address": sample["address"],
+                   "value_type": sample["value_type"], "length": len(sample["bytes"]) // 2}
+            print(json.dumps(row), file=file)
+            count += 1
+    return {"output": str(output), "records": count}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("changes", "features"))
+    parser.add_argument("command", choices=("changes", "features", "addresses"))
     parser.add_argument("directory")
     parser.add_argument("--first", type=int, default=0)
     parser.add_argument("--last", type=int, default=1)
     parser.add_argument("--before", type=int, default=16)
     parser.add_argument("--after", type=int, default=16)
     parser.add_argument("--limit", type=int, default=1000)
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     dataset = Dataset(args.directory)
     dataset.verify()
-    result = changes(dataset, args.first, args.last) if args.command == "changes" else features(dataset, args.first, args.before, args.after, args.limit)
+    if args.command == "addresses":
+        if args.output is None:
+            parser.error("addresses requires --output")
+        result = address_file(dataset, args.first, args.output, args.limit)
+    elif args.command == "changes":
+        result = changes(dataset, args.first, args.last)
+    else:
+        result = features(dataset, args.first, args.before, args.after, args.limit)
     print(json.dumps(result, indent=2))
 
 

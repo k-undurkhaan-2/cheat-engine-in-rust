@@ -296,6 +296,13 @@ fn holes_are_invalid_and_incomplete_rediscovery_does_not_claim_removal() {
     let reader = SnapshotReader::open(&fixed.output).unwrap();
     reader.verify().unwrap();
     assert!(samples(&reader, 1)[0].value.is_none());
+    let mut events = Vec::new();
+    let stats = diff_snapshots(&reader, 0, &reader, 1, &mut events, &ctx.cancel).unwrap();
+    assert_eq!(stats.changed, 1);
+    let event: serde_json::Value = serde_json::from_slice(&events).unwrap();
+    let changes = event["changes"].as_array().unwrap();
+    assert!(changes.contains(&serde_json::json!("validity")));
+    assert!(!changes.contains(&serde_json::json!("value")));
 }
 #[test]
 fn overlap_sources_ct_movement_and_window_diff() {
@@ -730,4 +737,48 @@ fn failed_manifest_publication_keeps_previous_frames_and_can_retry() {
     drop(held);
     assert_eq!(capture(&ctx, &r).total_frames, 2);
     SnapshotReader::open(&r.output).unwrap().verify().unwrap();
+}
+
+#[test]
+fn region_diff_aligns_common_bytes_across_different_block_boundaries() {
+    let temp = tempfile::tempdir().unwrap();
+    let m = Memory::new(8);
+    let ctx = ScriptContext::new(m.clone());
+    let left = request(
+        &temp.path().join("left"),
+        SnapshotMode::MemoryRegions,
+        SamplingMode::Fixed,
+    );
+    capture(&ctx, &left);
+    m.write(0x2000, &[1, 2, 3]).unwrap();
+    let mut right = request(
+        &temp.path().join("right"),
+        SnapshotMode::MemoryRegions,
+        SamplingMode::Fixed,
+    );
+    right.source = SnapshotSource::Regions {
+        options: ScanOptions {
+            start: 0x1801,
+            end: 0x2801,
+            ..options()
+        },
+    };
+    capture(&ctx, &right);
+    let l = SnapshotReader::open(&left.output).unwrap();
+    let r = SnapshotReader::open(&right.output).unwrap();
+    let stats = diff_snapshots(&l, 0, &r, 0, &mut Vec::new(), &ctx.cancel).unwrap();
+    assert_eq!(stats.unit, "bytes");
+    assert_eq!(stats.removed, 4096);
+    assert_eq!(stats.added, 0);
+    assert_eq!(stats.changed, 3);
+    assert_eq!(stats.unchanged, 4093);
+    m.hole.store(true, Ordering::Relaxed);
+    right.append = true;
+    assert!(!capture(&ctx, &right).complete);
+    let r = SnapshotReader::open(&right.output).unwrap();
+    let mut events = Vec::new();
+    let stats = diff_snapshots(&r, 0, &r, 1, &mut events, &ctx.cancel).unwrap();
+    assert_eq!(stats.changed, 2049);
+    assert_eq!(stats.added + stats.removed, 0);
+    assert!(String::from_utf8(events).unwrap().contains("validity"));
 }

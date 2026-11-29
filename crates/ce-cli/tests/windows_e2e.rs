@@ -629,7 +629,15 @@ fn snapshot_rows(path: &Path) -> Vec<(u64, String, String)> {
     let mut rows = Vec::new();
     reader
         .visit(0, &Cancellation::default(), |s| {
-            rows.push((s.address, s.bytes, s.valid));
+            if reader.manifest.request.mode == SnapshotMode::CandidateWindows {
+                let (bytes, valid) =
+                    reader.read_window(0, s.window_start, s.window_length as usize)?;
+                let hex =
+                    |bytes: Vec<u8>| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+                rows.push((s.address, hex(bytes), hex(valid)));
+            } else {
+                rows.push((s.address, s.bytes, s.valid));
+            }
             Ok(())
         })
         .unwrap();

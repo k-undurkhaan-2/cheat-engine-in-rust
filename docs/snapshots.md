@@ -92,8 +92,10 @@ Diff joins stable source keys using bounded external sorting. It reports set
 additions/removals, values, validity, match states, window changes and CT address
 moves. A missing candidate in an incomplete discovery is `unconfirmed`;
 an address absent from an incomplete earlier frame is `newly-observed`.
-For region mode the comparison unit is a captured block and its absolute address;
-changing block boundaries can appear as block addition/removal. `same_process`
+Region comparisons align absolute byte addresses across different block/range
+boundaries. Their statistics use `unit: "bytes"`; pools and windows use
+`unit: "records"`. Changed region events carry bounded before/after spans and the
+number of changed bytes; invalid bytes do not become numerical zero. `same_process`
 reports whether identities agree. There is no ASLR relocation or inferred object
 identity across processes. Repeated stable source IDs are rejected by diff.
 
@@ -145,6 +147,7 @@ python sdk/python/cer_snapshot.py verify fixed.cersnap
 python sdk/python/cer_snapshot.py samples fixed.cersnap --frame 1 --limit 10
 python sdk/python/analyze.py changes fixed.cersnap --first 0 --last 1
 python sdk/python/analyze.py features windows.cersnap --before 8 --after 16
+python sdk/python/analyze.py addresses fixed.cersnap --first 1 --output selected.jsonl
 python scripts/verify_snapshot_python.py
 ```
 
@@ -152,6 +155,11 @@ Import `Dataset` for `iter_samples`, `iter_blocks`, `iter_window`, `read_window`
 and `verify`. Iterators stream data; `read_window` caps an individual allocation
 at 16 MiB. The sample change analyzer joins large sets through SQLite on disk.
 Field features examine valid bytes only and expose sample counts per offset.
+The `addresses` example writes an address source in UTF-8, preserving stable IDs;
+insert an algorithmic filter/ranking step in `address_file`, then capture that
+file with `candidate-windows` and either sampling policy to close the analysis
+loop. Python `changes` joins pool/window candidates; use CLI diff for aligned
+region byte comparisons.
 Verify an untrusted or transported dataset before interpreting it. Readers check
 versions, checksums, bounds and truncation; SHA-256 provides corruption detection,
 not publisher authentication.
@@ -174,3 +182,5 @@ blocks carry time ranges. These are observations of a running process, with no
 atomic snapshot guarantee. Cancellation, target exit and disk/flush errors leave
 published frames and the caller's scan state intact. A filesystem/power-loss
 guarantee beyond Windows file flushing and atomic rename is not claimed.
+The capture result's `complete` summarizes frames written by that invocation;
+inspect frame metadata to assess older frames in an appended sequence.
