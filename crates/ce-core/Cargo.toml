@@ -1,0 +1,13 @@
+[package]
+name = "ce-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+tempfile.workspace = true
+xmltree = "0.11"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

@@ -1,0 +1,93 @@
+# Phase 1 compatibility
+
+## Cheat Tables
+
+The supported format is a UTF-8 XML `.CT` document with a `CheatTable` root and
+unique numeric entry IDs. Supported value entries are Byte, 2/4/8 Bytes, Float,
+Double, String (UTF-8 or UTF-16LE), and Array of byte. Signed integer display,
+string/byte lengths, literal pointer offsets, groups, descriptions, and hierarchy
+are retained. Pointer offsets are hexadecimal, including negative offsets, and
+are dereferenced in reverse XML order as in CE. Module expressions and registered
+symbols are resolved at access time.
+
+The table model preserves unknown elements and attributes on export, including
+unsupported script content. It does not promise byte-for-byte XML formatting
+preservation. Invalid XML and duplicate IDs fail import. Unsupported types,
+nonliteral offsets, and native assembly scripts are listed with an unsupported
+reason; supported operations must not execute these entries. Grouping is
+structural: CE GUI options, hotkeys, dropdown UI, custom types, compressed tables,
+trainers, forms, embedded files, and recursive activation options are not
+implemented. XML DTD/entity declarations are rejected.
+
+Import does not execute Lua or restore activation/freezing. `table run-lua`
+explicitly runs the root `LuaScript`. Auto Assembler entries are accepted only
+when their executable contents are Lua blocks, optionally inside
+`[ENABLE]`/`[DISABLE]` sections. `{$lua}`, `{$asm}`, and `syntaxcheck` are recognized;
+native assembly outside Lua is rejected. This is a wrapper parser, not an Auto
+Assembler implementation. Only section contents execute; returned assembler
+text raises an unsupported-operation error. Reassigning the current `Active`
+state does not execute a section again. C++ scripts are executed through `cpp`, not a CE-specific
+CT extension.
+
+## Lua 5.3 subset
+
+The runtime uses vendored Lua 5.3. It is a trusted scripting environment, not a
+security sandbox. Ordinary Lua variables, functions, tables, and coroutines work;
+globals persist between successful script calls in one session. Cancellation
+hooks apply to coroutines as well as the main Lua thread. A native/blocking Lua
+library call cannot necessarily be interrupted until it returns.
+
+| API | Implemented behavior |
+| --- | --- |
+| `readByte/readShortInteger`, `readSmallInteger`, `readInteger`, `readQword` | Little-endian target reads; optional signed argument for widths below 64 bits; `nil` on memory read failure. Qwords use the Lua integer bit representation. |
+| `readFloat`, `readDouble`, `readPointer` | Numeric reads; pointers use target width, not host width. |
+| `writeByte/writeShortInteger`, `writeSmallInteger`, `writeInteger`, `writeQword`, `writeFloat`, `writeDouble`, `writePointer` | Return a success boolean; argument conversion errors raise Lua errors. |
+| `readBytes(address, count, returnAsTable)` | Multiple byte returns or a 1-based Lua table; at most 16 MiB. |
+| `writeBytes(address, ...)` or `(address, table)` | Writes explicit bytes. |
+| `readString(address, maxLength, wide)` | Reads through the first terminator or character limit; default 6000 characters. |
+| `writeString(address, text, wide)` | Writes encoded text without appending a terminator. |
+| `getAddress`, `getAddressSafe` | Integers or supported address expressions; safe lookup returns `nil`. Local-process/export-symbol flags are outside the subset. |
+| `registerSymbol`, `unregisterSymbol` | Session-local case-insensitive symbols. The optional CE `donotsave` flag is accepted; symbols are not serialized into CT. |
+| `getOpenedProcessID`, `targetIs64Bit` | Attached target identity and width. `openProcess` is a CLI/session action instead. |
+| `AOBScan(pattern, protection, alignmentType, alignment)` | String patterns including nibble wildcards; W/X protection filters, no alignment or divisible alignment; returns a zero-indexed StringList or `nil`. At most 100000 results; use the core paginated scanner for larger sets. |
+| `getAddressList()` | `Count`, zero-based indexing, `getMemoryRecord`, lookup by ID/description, and `createMemoryRecord`. Call these methods with CE-style dot syntax. |
+| MemoryRecord | `ID`, `Description`, `Address`, `CurrentAddress`, `Value`, `NumericalValue`, `Active`, `Type`, `IsGroupHeader`, `OffsetCount`, zero-indexed `Offset`, and `destroy()`. Editing an address/type/offset stops its existing freeze. |
+| `createTimer(nil, enabled)` | `Interval`, `Enabled`, `OnTimer`, `destroy()`; callbacks run serially on the Lua thread. |
+| `createTimer(delay, callback)` | One-shot timer; callback receives the timer. Extra CE argument forwarding is outside the subset. |
+| `sleep`, `getTickCount`, `print` | Cooperative sleep, Windows uptime in milliseconds, and captured script logs. |
+
+Type constants are `vtByte`, `vtWord`, `vtDword`, `vtQword`, `vtSingle`,
+`vtDouble`, `vtString`, and `vtByteArray`. GUI, debugger, allocation/injection,
+full assembler, CE threads, and other undocumented APIs are outside the subset.
+Calls fail explicitly or with the normal named Lua undefined-function error.
+`AOBScan` raises an error when reads fail within selected readable regions, rather
+than presenting an incomplete result as a complete search.
+Reading an undefined ordinary Lua variable still returns `nil`.
+
+Lua execution pumps enabled timers until none remain or cancellation occurs.
+Disabled timers can be enabled by a later chunk in the same session. Cancellation
+or script failure destroys the job's timers. Continuous timers therefore keep a
+CLI script job active until stopped.
+Changing a data record's `Value` through Lua or `table write` updates its stored
+freeze value under the scheduler lock, so a later freeze tick retains the edit.
+
+## Native scripts
+
+Both execution modes compile the same x64 C++17 DLL. Include `cer.hpp`, implement
+`int run(const CeApiV1&)`, and use `CER_ENTRY(run)`. The SDK's typed read/write
+helpers preserve integer widths. Batch callbacks return one status per request.
+The scanner API supports the same typed predicates and paginated result addresses;
+it uses default region/resource settings unless the ABI specification supplies
+range, alignment, or worker overrides. Core Rust APIs expose the full options.
+
+`isolated` with Debug builds is the CLI default. Use `--profile release` for
+measurements and `--mode inproc` for direct calls in the main tool. Independent
+mode transfers registered symbols at startup; subsequent parent symbol changes
+do not propagate to an already-running worker. Both modes read and write the
+actual target through the same Win32 implementation. C++ script cancellation
+must be checked via `should_stop` or cancellable API calls.
+
+Native code can call operating-system APIs independently of the SDK. Process
+isolation contains ordinary worker crashes; it is not a security boundary or a
+guarantee that target writes can be undone. See the ABI ownership and lifetime
+contract in [architecture](architecture.md).

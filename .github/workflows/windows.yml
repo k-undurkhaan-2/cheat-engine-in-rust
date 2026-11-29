@@ -1,0 +1,22 @@
+name: Windows
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain
+        shell: pwsh
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy --target i686-pc-windows-msvc
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Build x86 fixture
+        run: cargo build --locked -p ce-cli --bin cer-test-target --target i686-pc-windows-msvc
+      - name: Lint
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --locked --workspace
+      - name: Build release
+        run: cargo build --locked --workspace --release

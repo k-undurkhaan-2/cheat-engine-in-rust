@@ -1,0 +1,349 @@
+use crate::{
+    Error, MemoryAccess, MemoryRegion, ModuleInfo, ProcessInfo, RegionKind, Result, checked_range,
+};
+use std::{
+    ffi::c_void,
+    mem::{size_of, zeroed},
+    ptr::null_mut,
+};
+use windows_sys::Win32::{
+    Foundation::*,
+    System::{
+        Diagnostics::{Debug::*, ToolHelp::*},
+        Memory::*,
+        Threading::*,
+    },
+};
+
+struct Handle(HANDLE);
+// Windows process handles may be used concurrently; this wrapper owns one reference.
+unsafe impl Send for Handle {}
+unsafe impl Sync for Handle {}
+impl Drop for Handle {
+    fn drop(&mut self) {
+        unsafe {
+            CloseHandle(self.0);
+        }
+    }
+}
+
+pub struct ProcessSession {
+    handle: Handle,
+    pid: u32,
+    width: usize,
+}
+fn os_error(operation: &'static str, address: u64, transferred: usize) -> Error {
+    Error::Memory {
+        operation,
+        address,
+        code: unsafe { GetLastError() },
+        transferred,
+    }
+}
+fn wide_string(value: &[u16]) -> String {
+    String::from_utf16_lossy(&value[..value.iter().position(|v| *v == 0).unwrap_or(value.len())])
+}
+impl ProcessSession {
+    pub fn open(pid: u32) -> Result<Self> {
+        let handle = unsafe {
+            OpenProcess(
+                PROCESS_QUERY_INFORMATION
+                    | PROCESS_VM_READ
+                    | PROCESS_VM_WRITE
+                    | PROCESS_VM_OPERATION
+                    | PROCESS_SYNCHRONIZE,
+                0,
+                pid,
+            )
+        };
+        if handle.is_null() {
+            return Err(os_error("OpenProcess", 0, 0));
+        }
+        // SAFETY: OpenProcess returned a newly owned process handle.
+        unsafe { Self::from_owned_handle(handle as u64) }
+    }
+    /// Takes ownership of a process handle duplicated into the current process.
+    ///
+    /// # Safety
+    /// `raw` must be a valid, exclusively owned process handle with query and memory rights.
+    pub unsafe fn from_owned_handle(raw: u64) -> Result<Self> {
+        let handle = Handle(raw as HANDLE);
+        let pid = unsafe { GetProcessId(handle.0) };
+        if pid == 0 {
+            return Err(os_error("GetProcessId", 0, 0));
+        }
+        let mut wow = 0;
+        if unsafe { IsWow64Process(handle.0, &mut wow) } == 0 {
+            return Err(os_error("IsWow64Process", 0, 0));
+        }
+        Ok(Self {
+            handle,
+            pid,
+            width: if wow != 0 { 4 } else { 8 },
+        })
+    }
+    pub fn list() -> Result<Vec<ProcessInfo>> {
+        let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if raw == INVALID_HANDLE_VALUE {
+            return Err(os_error("process snapshot", 0, 0));
+        }
+        let handle = Handle(raw);
+        let mut entry: PROCESSENTRY32W = unsafe { zeroed() };
+        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        let mut output = Vec::new();
+        let mut ok = unsafe { Process32FirstW(handle.0, &mut entry) };
+        while ok != 0 {
+            output.push(ProcessInfo {
+                pid: entry.th32ProcessID,
+                name: wide_string(&entry.szExeFile),
+            });
+            ok = unsafe { Process32NextW(handle.0, &mut entry) };
+        }
+        output.sort_by_key(|p| p.pid);
+        Ok(output)
+    }
+}
+
+impl MemoryAccess for ProcessSession {
+    fn pid(&self) -> u32 {
+        self.pid
+    }
+    fn pointer_width(&self) -> usize {
+        self.width
+    }
+    fn is_alive(&self) -> bool {
+        unsafe { WaitForSingleObject(self.handle.0, 0) == WAIT_TIMEOUT }
+    }
+    fn duplicate_into(&self, pid: u32) -> Result<u64> {
+        let raw = unsafe { OpenProcess(PROCESS_DUP_HANDLE, 0, pid) };
+        if raw.is_null() {
+            return Err(os_error("open script host", 0, 0));
+        }
+        let host = Handle(raw);
+        let mut duplicated = null_mut();
+        if unsafe {
+            DuplicateHandle(
+                GetCurrentProcess(),
+                self.handle.0,
+                host.0,
+                &mut duplicated,
+                0,
+                0,
+                DUPLICATE_SAME_ACCESS,
+            )
+        } == 0
+        {
+            return Err(os_error("duplicate target handle", 0, 0));
+        }
+        Ok(duplicated as u64)
+    }
+    fn regions(&self) -> Result<Vec<MemoryRegion>> {
+        if !self.is_alive() {
+            return Err(Error::ProcessExited);
+        }
+        let mut address = 0_u64;
+        let maximum = if self.width == 4 {
+            1_u64 << 32
+        } else {
+            0x0000_8000_0000_0000
+        };
+        let mut output = Vec::new();
+        while address < maximum {
+            let mut info: MEMORY_BASIC_INFORMATION = unsafe { zeroed() };
+            if unsafe {
+                VirtualQueryEx(
+                    self.handle.0,
+                    address as *const c_void,
+                    &mut info,
+                    size_of::<MEMORY_BASIC_INFORMATION>(),
+                )
+            } == 0
+            {
+                if unsafe { GetLastError() } == ERROR_INVALID_PARAMETER {
+                    break;
+                }
+                return Err(os_error("VirtualQueryEx", address, 0));
+            }
+            let next = (info.BaseAddress as u64).saturating_add(info.RegionSize as u64);
+            if next <= address {
+                break;
+            }
+            if info.State == MEM_COMMIT {
+                let protection = info.Protect & 0xff;
+                let readable = info.Protect & PAGE_GUARD == 0
+                    && matches!(
+                        protection,
+                        PAGE_READONLY
+                            | PAGE_READWRITE
+                            | PAGE_WRITECOPY
+                            | PAGE_EXECUTE_READ
+                            | PAGE_EXECUTE_READWRITE
+                            | PAGE_EXECUTE_WRITECOPY
+                    );
+                output.push(MemoryRegion {
+                    base: info.BaseAddress as u64,
+                    size: info.RegionSize as u64,
+                    readable,
+                    writable: matches!(
+                        protection,
+                        PAGE_READWRITE
+                            | PAGE_WRITECOPY
+                            | PAGE_EXECUTE_READWRITE
+                            | PAGE_EXECUTE_WRITECOPY
+                    ),
+                    executable: matches!(
+                        protection,
+                        PAGE_EXECUTE
+                            | PAGE_EXECUTE_READ
+                            | PAGE_EXECUTE_READWRITE
+                            | PAGE_EXECUTE_WRITECOPY
+                    ),
+                    kind: match info.Type {
+                        MEM_IMAGE => RegionKind::Image,
+                        MEM_MAPPED => RegionKind::Mapped,
+                        _ => RegionKind::Private,
+                    },
+                });
+            }
+            address = next;
+        }
+        Ok(output)
+    }
+    fn modules(&self) -> Result<Vec<ModuleInfo>> {
+        let mut raw = INVALID_HANDLE_VALUE;
+        for _ in 0..8 {
+            raw = unsafe {
+                CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, self.pid)
+            };
+            if raw != INVALID_HANDLE_VALUE || unsafe { GetLastError() } != ERROR_BAD_LENGTH {
+                break;
+            }
+        }
+        if raw == INVALID_HANDLE_VALUE {
+            return Err(os_error("module snapshot", 0, 0));
+        }
+        let handle = Handle(raw);
+        let mut entry: MODULEENTRY32W = unsafe { zeroed() };
+        entry.dwSize = size_of::<MODULEENTRY32W>() as u32;
+        let mut output = Vec::new();
+        let mut ok = unsafe { Module32FirstW(handle.0, &mut entry) };
+        while ok != 0 {
+            output.push(ModuleInfo {
+                name: wide_string(&entry.szModule),
+                base: entry.modBaseAddr as u64,
+                size: entry.modBaseSize as u64,
+            });
+            ok = unsafe { Module32NextW(handle.0, &mut entry) };
+        }
+        Ok(output)
+    }
+    fn read_into(&self, address: u64, buffer: &mut [u8]) -> Result<usize> {
+        checked_range(self, address, buffer.len())?;
+        if buffer.is_empty() {
+            return Ok(0);
+        }
+        let mut transferred = 0;
+        if unsafe {
+            ReadProcessMemory(
+                self.handle.0,
+                address as *const c_void,
+                buffer.as_mut_ptr().cast(),
+                buffer.len(),
+                &mut transferred,
+            )
+        } == 0
+        {
+            let error = os_error("ReadProcessMemory", address, transferred);
+            return Err(if self.is_alive() {
+                error
+            } else {
+                Error::ProcessExited
+            });
+        }
+        Ok(transferred)
+    }
+    fn write(&self, address: u64, data: &[u8]) -> Result<usize> {
+        checked_range(self, address, data.len())?;
+        if data.is_empty() {
+            return Ok(0);
+        }
+        let mut transferred = 0;
+        if unsafe {
+            WriteProcessMemory(
+                self.handle.0,
+                address as *const c_void,
+                data.as_ptr().cast(),
+                data.len(),
+                &mut transferred,
+            )
+        } == 0
+        {
+            let error = os_error("WriteProcessMemory", address, transferred);
+            return Err(if self.is_alive() {
+                error
+            } else {
+                Error::ProcessExited
+            });
+        }
+        Ok(transferred)
+    }
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub struct ResourceUsage {
+    pub cpu_seconds: f64,
+    pub peak_working_set: u64,
+    pub private_bytes: u64,
+}
+pub fn resource_usage() -> ResourceUsage {
+    use windows_sys::Win32::System::ProcessStatus::*;
+    unsafe {
+        let mut counters: PROCESS_MEMORY_COUNTERS_EX = zeroed();
+        counters.cb = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        GetProcessMemoryInfo(
+            GetCurrentProcess(),
+            (&mut counters as *mut PROCESS_MEMORY_COUNTERS_EX).cast(),
+            counters.cb,
+        );
+        let mut creation = zeroed();
+        let mut exit = zeroed();
+        let mut kernel: FILETIME = zeroed();
+        let mut user: FILETIME = zeroed();
+        GetProcessTimes(
+            GetCurrentProcess(),
+            &mut creation,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        );
+        let ticks = |t: FILETIME| ((t.dwHighDateTime as u64) << 32) | t.dwLowDateTime as u64;
+        ResourceUsage {
+            cpu_seconds: (ticks(kernel) + ticks(user)) as f64 / 10_000_000.0,
+            peak_working_set: counters.PeakWorkingSetSize as u64,
+            private_bytes: counters.PrivateUsage as u64,
+        }
+    }
+}
+
+pub fn suppress_fault_dialogs() {
+    // Keep a crashing isolated worker noninteractive so the parent can report its exit.
+    unsafe {
+        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    }
+}
+
+/// Returns the machine-wide monotonic counter and ticks per second.
+/// Counter values can be compared between the parent and an isolated script host.
+pub fn performance_counter() -> Result<(u64, u64)> {
+    use windows_sys::Win32::System::Performance::{
+        QueryPerformanceCounter, QueryPerformanceFrequency,
+    };
+    let mut counter = 0;
+    let mut frequency = 0;
+    if unsafe { QueryPerformanceCounter(&mut counter) } == 0
+        || unsafe { QueryPerformanceFrequency(&mut frequency) } == 0
+    {
+        return Err(os_error("QueryPerformanceCounter", 0, 0));
+    }
+    Ok((counter as u64, frequency as u64))
+}

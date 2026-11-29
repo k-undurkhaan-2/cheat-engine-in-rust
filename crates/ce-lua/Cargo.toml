@@ -1,0 +1,8 @@
+[package]
+name = "ce-lua"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ce-core.workspace = true
+mlua = { version = "0.12", features = ["lua53", "vendored", "send"] }
