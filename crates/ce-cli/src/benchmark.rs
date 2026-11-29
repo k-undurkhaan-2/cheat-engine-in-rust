@@ -71,6 +71,9 @@ pub fn worker(size: usize, scenario: &str, workers: usize) -> Result<Value> {
         .as_u64()
         .ok_or_else(|| invalid("target size"))?;
     let memory = Arc::new(ProcessSession::open(pid)?);
+    if let Some(scenario) = scenario.strip_prefix("snapshot-") {
+        return snapshot_worker(size, scenario, workers, memory, base, length);
+    }
     if scenario.starts_with("native-") {
         let context = ScriptContext::new(memory);
         context
@@ -166,6 +169,105 @@ pub fn worker(size: usize, scenario: &str, workers: usize) -> Result<Value> {
     let after = ce_core::windows::resource_usage();
     Ok(
         json!({"scenario":scenario,"size_mib":size,"workers":workers,"snapshot_root":snapshot_root,"throughput_mib_s":length as f64/1024.0/1024.0/stats.elapsed_seconds,"cpu_seconds":after.cpu_seconds-before.cpu_seconds,"peak_working_set":after.peak_working_set,"private_bytes":after.private_bytes,"stats":stats}),
+    )
+}
+fn disk_bytes(path: &Path) -> u64 {
+    std::fs::read_dir(path)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| {
+            let path = entry.path();
+            if path.is_dir() {
+                disk_bytes(&path)
+            } else {
+                entry.metadata().map_or(0, |m| m.len())
+            }
+        })
+        .sum()
+}
+fn snapshot_worker(
+    size: usize,
+    scenario: &str,
+    workers: usize,
+    memory: Arc<ProcessSession>,
+    base: u64,
+    length: u64,
+) -> Result<Value> {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    let (mode, sampling) = scenario
+        .rsplit_once('-')
+        .ok_or_else(|| invalid("snapshot benchmark scenario requires mode-strategy"))?;
+    let mode: SnapshotMode = mode.parse()?;
+    let sampling: SamplingMode = sampling.parse()?;
+    // Identical sparse seeds across target sizes and runs, outside measured capture.
+    for offset in (0..length).step_by(64 * 1024) {
+        write_exact(&*memory, base + offset, &123456_u32.to_le_bytes(), false)?;
+    }
+    let context = ScriptContext::new(memory);
+    let temp = tempfile::tempdir_in(std::env::current_dir()?.join("target"))?;
+    let output = temp.path().join("capture.cersnap");
+    let options = ScanOptions {
+        start: base,
+        end: base + length,
+        ..Default::default()
+    };
+    let source = if mode == SnapshotMode::MemoryRegions {
+        SnapshotSource::Regions { options }
+    } else {
+        SnapshotSource::Scan {
+            value_type: ValueType::U32,
+            query: ScanQuery::exact("123456"),
+            options,
+        }
+    };
+    let mut request = SnapshotRequest::new(output.clone(), mode, source);
+    request.sampling = sampling;
+    request.workers = workers;
+    if mode == SnapshotMode::CandidateWindows {
+        request.before = Some(0);
+        request.after = Some(60);
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    let peak = Arc::new(AtomicU64::new(0));
+    let monitor = {
+        let stop = stop.clone();
+        let peak = peak.clone();
+        let root = output.clone();
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                peak.fetch_max(disk_bytes(&root), Ordering::Relaxed);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        })
+    };
+    let before = ce_core::windows::resource_usage();
+    let started = Instant::now();
+    let result = capture_snapshot(&context, &request, None, &SnapshotProgress::default());
+    let capture_seconds = started.elapsed().as_secs_f64();
+    let after_capture = ce_core::windows::resource_usage();
+    stop.store(true, Ordering::Relaxed);
+    monitor
+        .join()
+        .map_err(|_| invalid("disk monitor panicked"))?;
+    let report = result?;
+    let final_disk_bytes = disk_bytes(&output);
+    let peak_disk_bytes = peak.load(Ordering::Relaxed).max(final_disk_bytes);
+    let reader = SnapshotReader::open(&output)?;
+    let started = Instant::now();
+    reader.verify()?;
+    let verify_seconds = started.elapsed().as_secs_f64();
+    let export_file = temp.path().join("export.jsonl");
+    let mut writer = std::io::BufWriter::new(File::create(&export_file)?);
+    let export_before = ce_core::windows::resource_usage();
+    let started = Instant::now();
+    reader.export(0, "jsonl", &mut writer, &context.cancel)?;
+    writer.flush()?;
+    writer.get_ref().sync_all()?;
+    let export_seconds = started.elapsed().as_secs_f64();
+    let after = ce_core::windows::resource_usage();
+    Ok(
+        json!({"scenario":format!("snapshot-{scenario}"),"size_mib":size,"workers":workers,"memory_budget":request.memory_budget,"chunk_size":request.chunk_size,"capture_seconds":capture_seconds,"verify_seconds":verify_seconds,"export_seconds":export_seconds,"capture_cpu_seconds":after_capture.cpu_seconds-before.cpu_seconds,"export_cpu_seconds":after.cpu_seconds-export_before.cpu_seconds,"peak_working_set":after.peak_working_set,"final_disk_bytes":final_disk_bytes,"peak_disk_bytes":peak_disk_bytes,"peak_temporary_excess_bytes":peak_disk_bytes.saturating_sub(final_disk_bytes),"export_disk_bytes":std::fs::metadata(export_file)?.len(),"report":report}),
     )
 }
 pub fn run(sizes: &str, repeats: usize, output: &Path) -> Result<Value> {

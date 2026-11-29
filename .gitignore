@@ -8,3 +8,7 @@
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Generated analysis data and Python bytecode
+**/*.cersnap/
+**/__pycache__/

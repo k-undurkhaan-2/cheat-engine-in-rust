@@ -32,10 +32,29 @@ struct CeApiV1 {
     std::uint32_t (*should_stop)(void*);
     CeStatus (*log)(void*,const std::uint8_t*,std::uint64_t);
 };
+struct CeSnapshotSpec {
+    std::uint32_t struct_size,reserved;
+    const std::uint8_t* request_json;
+    std::uint64_t request_length,scan_handle;
+};
+struct CeSnapshotResult {
+    std::uint32_t struct_size,complete;
+    std::uint64_t frames_written,total_frames,records,valid_records,matching_records;
+};
+struct CeApiV2 {
+    CeApiV1 base;
+    CeStatus (*snapshot_capture)(void*,const CeSnapshotSpec*,CeSnapshotResult*);
+};
+static_assert(sizeof(CeSnapshotSpec)==32 && sizeof(CeSnapshotResult)==48 && sizeof(CeApiV2)==120,"CER V2 ABI layout mismatch");
 static_assert(sizeof(void*)==8,"CER native plugins must be built for x64");
 static_assert(sizeof(CeStatus)==16 && sizeof(CeScanSpec)==72 && sizeof(CeApiV1)==112,"CER ABI layout mismatch");
 namespace cer {
 inline void check(CeStatus status) { if(status.code) throw std::runtime_error("CER operation failed: "+std::to_string(status.code)+", Win32="+std::to_string(status.win32)); }
+inline CeSnapshotResult capture_snapshot(const CeApiV2& api,const std::string& request,std::uint64_t scan_handle=0) {
+    CeSnapshotSpec spec{sizeof(CeSnapshotSpec),0,reinterpret_cast<const std::uint8_t*>(request.data()),request.size(),scan_handle};
+    CeSnapshotResult result{}; result.struct_size=sizeof(result);
+    check(api.snapshot_capture(api.base.context,&spec,&result)); return result;
+}
 inline void log(const CeApiV1& api,const std::string& text) { check(api.log(api.context,reinterpret_cast<const std::uint8_t*>(text.data()),text.size())); }
 inline std::uint64_t resolve(const CeApiV1& api,const std::string& expression) { std::uint64_t result=0; check(api.resolve(api.context,reinterpret_cast<const std::uint8_t*>(expression.data()),expression.size(),&result)); return result; }
 template<class T> T read(const CeApiV1& api,std::uint64_t address) { static_assert(std::is_trivially_copyable_v<T>); T value{}; auto status=api.read(api.context,address,reinterpret_cast<std::uint8_t*>(&value),sizeof(T)); check(status); if(status.transferred!=sizeof(T)) throw std::runtime_error("short read"); return value; }
@@ -48,5 +67,14 @@ extern "C" __declspec(dllexport) int ce_script_main(const CeApiV1* api) noexcept
     if(!api || api->abi_version!=1 || api->struct_size<sizeof(CeApiV1)) return -1; \
     try { return function(*api); } \
     catch(const std::exception& e) { api->log(api->context,reinterpret_cast<const std::uint8_t*>(e.what()),std::strlen(e.what())); return -2; } \
+    catch(...) { return -3; } \
+}
+
+#define CER_ENTRY_V2(function) \
+extern "C" __declspec(dllexport) std::uint32_t ce_script_abi_version() noexcept { return 2; } \
+extern "C" __declspec(dllexport) int ce_script_main(const CeApiV2* api) noexcept { \
+    if(!api || api->base.abi_version!=2 || api->base.struct_size<sizeof(CeApiV2)) return -1; \
+    try { return function(*api); } \
+    catch(const std::exception& e) { api->base.log(api->base.context,reinterpret_cast<const std::uint8_t*>(e.what()),std::strlen(e.what())); return -2; } \
     catch(...) { return -3; } \
 }

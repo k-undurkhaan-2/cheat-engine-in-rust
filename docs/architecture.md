@@ -47,8 +47,10 @@ participate in matching; results report `complete: false` and unreadable byte
 counts. Completeness remains false through rescans because discarded candidates
 cannot be recovered without a new first scan. An I/O error, cancellation, or
 target exit aborts the new generation and leaves the previous one available.
-Successful publication swaps ownership of the generation, deleting the old
-temporary directory. Pages contain values sampled in the last completed scan,
+Successful publication swaps ownership of the generation; its temporary directory
+is deleted after the session and all pinned `ScanView` readers release it.
+Views expose immutable query/configuration/timing metadata and streaming raw
+samples. Pages contain values sampled in the last completed scan,
 not live rereads.
 
 The configurable buffer budget bounds worker buffers, not the whole process or
@@ -105,3 +107,30 @@ the cache key. Compiler-reported include dependencies are hashed and checked
 before reuse. Successful builds get unique artifact directories so an active DLL
 is never overwritten. Debug builds include PDBs; Release uses `/O2`. Compile
 diagnostics remain available on errors.
+
+## Persistent snapshot pipeline
+
+The `ce-core::snapshot` module owns capture, external index sorting, atomic frame
+publication, offline validation/export and source-key diff. Each request selects
+one of three modes and one of two sampling strategies. The collector snapshots
+symbol/CT definitions, creates a separate scan session for discovery and reads
+through the same `MemoryAccess` backend. Dynamic exact pools consume scan samples
+directly. Fixed pools/windows/ranges retain the original absolute selection and
+discovery completeness. One sequence lock spans capture and append validation.
+
+Frames use packed data files, byte-validity bitmaps and bounded JSON/JSONL metadata.
+Overlapping candidate windows share payload blocks. Staging and manifest replacement
+keep incomplete frames invisible. See [format](snapshot-format.md) for layouts,
+ownership, time semantics and publication order.
+
+`CeApiV2` embeds the unchanged 112-byte V1 prefix and adds `snapshot_capture` at
+offset 112. The loader selects version 1 or 2 from the existing version export.
+V1 DLLs still receive a V1 header. V2 DLLs receive version 2 and size 120 and use
+`CER_ENTRY_V2`. Request JSON is bounded at 16 MiB; optional native scan handles pin
+their generation without keeping the handle map locked during capture. Callback
+input and result structs remain caller-owned for the synchronous call.
+
+The isolated host bootstrap copies read-only CT XML as well as startup symbols
+and the duplicated process handle. It parses CT definitions without executing
+scripts. Both execution modes then call the identical core collector. Host kill
+can leave staging/orphan files, which offline readers ignore.
