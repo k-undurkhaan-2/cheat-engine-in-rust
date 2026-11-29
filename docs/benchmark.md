@@ -1,5 +1,11 @@
 # Performance methodology
 
+Normal scan results include `worker_timings`: read, match, and snapshot I/O wall
+seconds summed across workers. These phases help locate bottlenecks; concurrent
+workers overlap, so their sum is not the end-to-end `elapsed_seconds` and is not
+CPU time. The diagnostic worker also accepts `--scenario exact-f32`, which seeds
+one `100.0f` value per 64 KiB before timing an exact f32 scan.
+
 Build all workspace binaries in Release mode and run the command in the README.
 The standard matrix uses 64 MiB, 256 MiB, and 1 GiB datasets, three repetitions,
 and four scan scenarios: exact u32 value lookup, unknown initial u32 values,

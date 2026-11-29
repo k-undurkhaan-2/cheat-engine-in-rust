@@ -102,6 +102,13 @@ pub struct ScanProgress {
     pub total_bytes: AtomicU64,
 }
 #[derive(Debug, Clone, Default, Serialize)]
+pub struct ScanTimings {
+    /// Sum of worker wall times, which overlap when workers run concurrently.
+    pub read_seconds: f64,
+    pub match_seconds: f64,
+    pub snapshot_seconds: f64,
+}
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct ScanStats {
     pub matches: u64,
     pub scanned_bytes: u64,
@@ -111,6 +118,7 @@ pub struct ScanStats {
     pub snapshot_bytes: u64,
     /// Peak logical file bytes while the old and staged generations coexist.
     pub peak_snapshot_bytes: u64,
+    pub worker_timings: ScanTimings,
 }
 #[derive(Debug, Serialize)]
 pub struct ScanResult {
@@ -124,6 +132,7 @@ struct Block {
     read_len: usize,
     matches: u64,
     unreadable: u64,
+    timings: ScanTimings,
 }
 struct Generation {
     directory: TempDir,
@@ -388,6 +397,11 @@ impl ScanSession {
                     .generation
                     .as_ref()
                     .map_or(0, |g| g.stats.snapshot_bytes),
+            worker_timings: ScanTimings {
+                read_seconds: blocks.iter().map(|b| b.timings.read_seconds).sum(),
+                match_seconds: blocks.iter().map(|b| b.timings.match_seconds).sum(),
+                snapshot_seconds: blocks.iter().map(|b| b.timings.snapshot_seconds).sum(),
+            },
         };
         self.width = predicate.width;
         self.generation = Some(Generation {
@@ -446,6 +460,7 @@ impl ScanSession {
                     read_len,
                     matches: 0,
                     unreadable: 0,
+                    timings: ScanTimings::default(),
                 });
                 base += body as u64;
             }
@@ -515,6 +530,7 @@ fn process_block(
     b: &mut Buffers,
 ) -> Result<Block> {
     cancel.check()?;
+    let read_started = Instant::now();
     b.data.resize(block.read_len, 0);
     b.data.fill(0);
     b.valid.resize(block.read_len, 0);
@@ -540,6 +556,8 @@ fn process_block(
             }
         }
     }
+    let read_seconds = read_started.elapsed().as_secs_f64();
+    let snapshot_started = Instant::now();
     let mask_len = block.body.div_ceil(8);
     b.mask.resize(mask_len, 0);
     b.mask.fill(0);
@@ -550,6 +568,8 @@ fn process_block(
         file.read_exact(&mut b.old)?;
         file.read_exact(&mut b.old_mask)?;
     }
+    let snapshot_read_seconds = snapshot_started.elapsed().as_secs_f64();
+    let match_started = Instant::now();
     let mut matches = 0;
     for i in 0..block.body {
         if i % 65536 == 0 {
@@ -574,6 +594,8 @@ fn process_block(
             matches += 1;
         }
     }
+    let match_seconds = match_started.elapsed().as_secs_f64();
+    let snapshot_started = Instant::now();
     let mut file = File::create(block_path(output, index))?;
     file.write_all(&b.data)?;
     file.write_all(&b.mask)?;
@@ -581,6 +603,11 @@ fn process_block(
     Ok(Block {
         matches,
         unreadable: b.valid[..block.body].iter().filter(|v| **v == 0).count() as u64,
+        timings: ScanTimings {
+            read_seconds,
+            match_seconds,
+            snapshot_seconds: snapshot_read_seconds + snapshot_started.elapsed().as_secs_f64(),
+        },
         ..block.clone()
     })
 }

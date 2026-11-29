@@ -126,10 +126,16 @@ pub fn worker(size: usize, scenario: &str, workers: usize) -> Result<Value> {
             json!({"scenario":scenario,"size_mib":size,"compilation":compiled,"startup_seconds":startup_seconds,"elapsed_seconds":elapsed,"cpu_seconds":after.cpu_seconds-before.cpu_seconds,"peak_working_set":after.peak_working_set,"private_bytes":after.private_bytes,"calls":calls,"host":host_report}),
         );
     }
-    let ty = if scenario == "dense" {
-        ValueType::U8
-    } else {
-        ValueType::U32
+    let ty = match scenario {
+        "dense" => ValueType::U8,
+        "exact-f32" => {
+            // Keep preparation outside scan timing: one f32 match per 64 KiB.
+            for offset in (0..length).step_by(64 * 1024) {
+                write_exact(&*memory, base + offset, &100_f32.to_le_bytes(), false)?;
+            }
+            ValueType::F32
+        }
+        _ => ValueType::U32,
     };
     let snapshot_root = std::env::current_dir()?.join("target/benchmark-snapshots");
     let mut scan = ScanSession::new(
@@ -151,6 +157,7 @@ pub fn worker(size: usize, scenario: &str, workers: usize) -> Result<Value> {
     let before = ce_core::windows::resource_usage();
     let stats = match scenario {
         "exact" => scan.first(ScanQuery::exact("123456"), &cancel)?,
+        "exact-f32" => scan.first(ScanQuery::exact("100"), &cancel)?,
         "unknown" => scan.first(ScanQuery::mode(ScanMode::Unknown), &cancel)?,
         "changed" => scan.next(ScanQuery::mode(ScanMode::Changed), &cancel)?,
         "dense" => scan.first(ScanQuery::exact("0"), &cancel)?,
