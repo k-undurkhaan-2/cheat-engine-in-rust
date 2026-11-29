@@ -122,6 +122,8 @@ name = "ce-core"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
+ "sha2",
  "tempfile",
  "thiserror",
  "windows-sys",
@@ -134,6 +136,7 @@ version = "0.1.0"
 dependencies = [
  "ce-core",
  "mlua",
+ "serde_json",
 ]
 
 [[package]]

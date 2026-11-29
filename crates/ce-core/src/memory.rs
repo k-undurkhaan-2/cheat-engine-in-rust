@@ -29,6 +29,10 @@ pub struct MemoryRegion {
 }
 
 pub trait MemoryAccess: Send + Sync {
+    /// Stable creation identity for persistent captures. Test backends may override it.
+    fn creation_time(&self) -> Result<u64> {
+        Err(Error::Unsupported("process creation identity".into()))
+    }
     fn duplicate_into(&self, _pid: u32) -> Result<u64> {
         Err(Error::Unsupported("process handle duplication".into()))
     }
@@ -39,6 +43,59 @@ pub trait MemoryAccess: Send + Sync {
     fn modules(&self) -> Result<Vec<ModuleInfo>>;
     fn read_into(&self, address: u64, buffer: &mut [u8]) -> Result<usize>;
     fn write(&self, address: u64, data: &[u8]) -> Result<usize>;
+}
+
+pub fn unix_micros() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_micros() as u64
+}
+
+/// Read a bounded range, falling back to page reads and marking every valid byte.
+pub fn read_valid(
+    memory: &dyn MemoryAccess,
+    address: u64,
+    data: &mut [u8],
+    valid: &mut [u8],
+    cancel: &crate::Cancellation,
+) -> Result<u64> {
+    checked_range(memory, address, data.len())?;
+    if valid.len() != data.len() {
+        return Err(invalid("validity length mismatch"));
+    }
+    cancel.check()?;
+    if !memory.is_alive() {
+        return Err(Error::ProcessExited);
+    }
+    data.fill(0);
+    valid.fill(0);
+    match memory.read_into(address, data) {
+        Ok(n) if n == data.len() => {
+            valid.fill(1);
+            return Ok(n as u64);
+        }
+        Err(Error::ProcessExited) => return Err(Error::ProcessExited),
+        _ => {}
+    }
+    let mut offset = 0;
+    let mut total = 0;
+    while offset < data.len() {
+        cancel.check()?;
+        let addr = address + offset as u64;
+        let size = (4096 - (addr % 4096) as usize).min(data.len() - offset);
+        let n = match memory.read_into(addr, &mut data[offset..offset + size]) {
+            Ok(n) => n,
+            Err(Error::Memory { transferred, .. }) => transferred,
+            Err(e) => return Err(e),
+        }
+        .min(size);
+        valid[offset..offset + n].fill(1);
+        data[offset + n..offset + size].fill(0);
+        total += n as u64;
+        offset += size;
+    }
+    Ok(total)
 }
 
 pub fn read_exact(memory: &dyn MemoryAccess, address: u64, buffer: &mut [u8]) -> Result<()> {

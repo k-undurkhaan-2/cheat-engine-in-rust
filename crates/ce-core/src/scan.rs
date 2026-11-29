@@ -1,7 +1,7 @@
 use crate::{
     BytePattern, Cancellation, Error, MemoryAccess, RegionKind, Result, ValueType, invalid,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     cmp::Ordering,
     fs::File,
@@ -15,7 +15,8 @@ use std::{
 };
 use tempfile::TempDir;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ScanMode {
     Exact,
     Range,
@@ -40,11 +41,14 @@ impl std::str::FromStr for ScanMode {
         }
     }
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ScanQuery {
     pub mode: ScanMode,
+    #[serde(default)]
     pub value: String,
+    #[serde(default)]
     pub upper: Option<String>,
+    #[serde(default)]
     pub epsilon: f64,
 }
 impl ScanQuery {
@@ -65,9 +69,12 @@ impl ScanQuery {
         }
     }
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ScanOptions {
+    #[serde(with = "crate::snapshot::hex")]
     pub start: u64,
+    #[serde(with = "crate::snapshot::hex")]
     pub end: u64,
     pub alignment: Option<usize>,
     pub workers: usize,
@@ -101,14 +108,14 @@ pub struct ScanProgress {
     pub completed_bytes: AtomicU64,
     pub total_bytes: AtomicU64,
 }
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ScanTimings {
     /// Sum of worker wall times, which overlap when workers run concurrently.
     pub read_seconds: f64,
     pub match_seconds: f64,
     pub snapshot_seconds: f64,
 }
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ScanStats {
     pub matches: u64,
     pub scanned_bytes: u64,
@@ -147,21 +154,112 @@ struct Block {
     storage: SnapshotStorage,
     snapshot_bytes: u64,
     location: SnapshotLocation,
+    started_us: u64,
+    finished_us: u64,
 }
 struct Generation {
     directory: TempDir,
     blocks: Vec<Block>,
     stats: ScanStats,
+    metadata: ScanMetadata,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScanMetadata {
+    pub pid: u32,
+    pub pointer_width: usize,
+    pub creation_time: Option<u64>,
+    pub value_type: ValueType,
+    pub width: usize,
+    pub query: ScanQuery,
+    pub options: ScanOptions,
+    pub started_us: u64,
+    pub finished_us: u64,
+    pub first: bool,
+}
+
+/// Owns a generation independently of subsequent scans or session teardown.
+#[derive(Clone)]
+pub struct ScanView(Arc<Generation>);
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScanReadBlock {
+    #[serde(with = "crate::snapshot::hex")]
+    pub base: u64,
+    pub length: usize,
+    pub started_us: u64,
+    pub finished_us: u64,
+    pub unreadable_bytes: u64,
+}
+impl ScanView {
+    pub fn read_blocks(&self) -> impl Iterator<Item = ScanReadBlock> + '_ {
+        self.0
+            .blocks
+            .iter()
+            .filter(|b| b.started_us != 0)
+            .map(|b| ScanReadBlock {
+                base: b.base,
+                length: b.read_len,
+                started_us: b.started_us,
+                finished_us: b.finished_us,
+                unreadable_bytes: b.unreadable,
+            })
+    }
+    pub fn metadata(&self) -> &ScanMetadata {
+        &self.0.metadata
+    }
+    pub fn stats(&self) -> &ScanStats {
+        &self.0.stats
+    }
+    pub fn visit(
+        &self,
+        cancel: &Cancellation,
+        mut visit: impl FnMut(u64, &[u8]) -> Result<()>,
+    ) -> Result<()> {
+        let width = self.0.metadata.width;
+        for block in &self.0.blocks {
+            cancel.check()?;
+            if block.matches == 0 {
+                continue;
+            }
+            let mut file = std::io::BufReader::new(open_snapshot(self.0.directory.path(), block)?);
+            match block.storage {
+                SnapshotStorage::Sparse => {
+                    let mut record = vec![0; 8 + width];
+                    for ordinal in 0..block.matches {
+                        if ordinal % 4096 == 0 {
+                            cancel.check()?;
+                        }
+                        file.read_exact(&mut record)?;
+                        let i = sparse_offset(&record, block, width)?;
+                        visit(block.base + i as u64, &record[8..])?;
+                    }
+                }
+                SnapshotStorage::Dense => {
+                    let mut data = vec![0; block.read_len];
+                    let mut mask = vec![0; block.body.div_ceil(8)];
+                    file.read_exact(&mut data)?;
+                    file.read_exact(&mut mask)?;
+                    for (ordinal, i) in candidate_offsets(&mask).enumerate() {
+                        if ordinal % 4096 == 0 {
+                            cancel.check()?;
+                        }
+                        visit(block.base + i as u64, &data[i..i + width])?;
+                    }
+                }
+                SnapshotStorage::Empty => {}
+            }
+        }
+        Ok(())
+    }
 }
 pub struct ScanSession {
     memory: Arc<dyn MemoryAccess>,
     pub value_type: ValueType,
     pub options: ScanOptions,
-    generation: Option<Generation>,
+    generation: Option<Arc<Generation>>,
     width: usize,
     pub progress: Arc<ScanProgress>,
 }
-struct Predicate {
+pub(crate) struct Predicate {
     query: ScanQuery,
     low: Vec<u8>,
     high: Vec<u8>,
@@ -169,7 +267,12 @@ struct Predicate {
     width: usize,
 }
 impl Predicate {
-    fn new(ty: ValueType, query: &ScanQuery, first: bool, previous_width: usize) -> Result<Self> {
+    pub(crate) fn new(
+        ty: ValueType,
+        query: &ScanQuery,
+        first: bool,
+        previous_width: usize,
+    ) -> Result<Self> {
         if !query.epsilon.is_finite() || query.epsilon < 0.0 {
             return Err(invalid("epsilon must be finite and non-negative"));
         }
@@ -232,7 +335,7 @@ impl Predicate {
             width,
         })
     }
-    fn matches(&self, ty: ValueType, current: &[u8], previous: &[u8]) -> bool {
+    pub(crate) fn matches(&self, ty: ValueType, current: &[u8], previous: &[u8]) -> bool {
         let compare = |a, b| ty.compare(a, b, self.query.epsilon);
         match self.query.mode {
             ScanMode::Unknown => true,
@@ -286,6 +389,12 @@ impl ScanSession {
     pub fn stats(&self) -> Option<&ScanStats> {
         self.generation.as_ref().map(|g| &g.stats)
     }
+    pub fn view(&self) -> Result<ScanView> {
+        self.generation
+            .clone()
+            .map(ScanView)
+            .ok_or_else(|| invalid("no scan results"))
+    }
     pub fn first(&mut self, query: ScanQuery, cancel: &Cancellation) -> Result<ScanStats> {
         self.run(query, true, cancel)
     }
@@ -297,6 +406,7 @@ impl ScanSession {
     }
     fn run(&mut self, query: ScanQuery, first: bool, cancel: &Cancellation) -> Result<ScanStats> {
         let started = Instant::now();
+        let started_us = crate::unix_micros();
         cancel.check()?;
         let predicate = Predicate::new(self.value_type, &query, first, self.width)?;
         let workers = self.options.workers;
@@ -442,11 +552,23 @@ impl ScanSession {
             },
         };
         self.width = predicate.width;
-        self.generation = Some(Generation {
+        self.generation = Some(Arc::new(Generation {
             directory: stage,
             blocks,
             stats: stats.clone(),
-        });
+            metadata: ScanMetadata {
+                pid: self.memory.pid(),
+                pointer_width: self.memory.pointer_width(),
+                creation_time: self.memory.creation_time().ok(),
+                value_type: self.value_type,
+                width: predicate.width,
+                query,
+                options: self.options.clone(),
+                started_us,
+                finished_us: crate::unix_micros(),
+                first,
+            },
+        }));
         Ok(stats)
     }
     fn make_blocks(&self, chunk: usize, width: usize) -> Result<Vec<Block>> {
@@ -502,6 +624,8 @@ impl ScanSession {
                     storage: SnapshotStorage::Empty,
                     snapshot_bytes: 0,
                     location: SnapshotLocation::default(),
+                    started_us: 0,
+                    finished_us: 0,
                 });
                 base += body as u64;
             }
@@ -704,11 +828,14 @@ fn process_block(
     if previous.is_some() && block.matches == 0 {
         return Ok(Block {
             unreadable: 0,
+            started_us: 0,
+            finished_us: 0,
             timings: ScanTimings::default(),
             ..block.clone()
         });
     }
     let read_started = Instant::now();
+    let started_us = crate::unix_micros();
     b.data.resize(block.read_len, 0);
     let all_read = match memory.read_into(block.base, &mut b.data) {
         Ok(count) if count == block.read_len => true,
@@ -735,6 +862,7 @@ fn process_block(
         }
     };
     let read_seconds = read_started.elapsed().as_secs_f64();
+    let finished_us = crate::unix_micros();
     let snapshot_started = Instant::now();
     let mask_len = block.body.div_ceil(8);
     b.mask.resize(mask_len, 0);
@@ -774,6 +902,8 @@ fn process_block(
     let (storage, snapshot_bytes, location) = save_snapshot(writer, predicate.width, matches, b)?;
     Ok(Block {
         matches,
+        started_us,
+        finished_us,
         unreadable: if all_read {
             0
         } else {

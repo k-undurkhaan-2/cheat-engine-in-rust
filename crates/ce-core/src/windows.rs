@@ -105,6 +105,25 @@ impl ProcessSession {
 }
 
 impl MemoryAccess for ProcessSession {
+    fn creation_time(&self) -> Result<u64> {
+        unsafe {
+            let mut creation: FILETIME = std::mem::zeroed();
+            let mut exit = std::mem::zeroed();
+            let mut kernel = std::mem::zeroed();
+            let mut user = std::mem::zeroed();
+            if GetProcessTimes(
+                self.handle.0,
+                &mut creation,
+                &mut exit,
+                &mut kernel,
+                &mut user,
+            ) == 0
+            {
+                return Err(os_error("GetProcessTimes", 0, 0));
+            }
+            Ok(((creation.dwHighDateTime as u64) << 32) | creation.dwLowDateTime as u64)
+        }
+    }
     fn pid(&self) -> u32 {
         self.pid
     }

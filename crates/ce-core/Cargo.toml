@@ -5,6 +5,8 @@ edition.workspace = true
 
 [dependencies]
 serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
 thiserror.workspace = true
 tempfile.workspace = true
 xmltree = "0.11"
