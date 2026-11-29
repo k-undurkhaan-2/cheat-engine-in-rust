@@ -1,4 +1,6 @@
 mod objects;
+#[cfg(all(test, windows))]
+mod tests;
 use ce_core::*;
 use mlua::{Function, HookTriggers, Lua, MultiValue, Value, VmState};
 use objects::*;
@@ -481,7 +483,11 @@ impl ScriptRuntime for LuaRuntime {
             self.lua.load(source).set_name(name).exec()?;
             loop {
                 self.context.check().map_err(lua_error)?;
-                let timers = self.timers.lock().map_err(lua_error)?.clone();
+                let timers = {
+                    let mut timers = self.timers.lock().map_err(lua_error)?;
+                    timers.retain(|t| t.0.lock().is_ok_and(|s| !s.destroyed));
+                    timers.clone()
+                };
                 let mut active = false;
                 for timer in timers {
                     let callback = {
@@ -532,11 +538,6 @@ impl ScriptRuntime for LuaRuntime {
         })();
         if result.is_err() {
             self.clear_timers();
-        } else {
-            self.timers
-                .lock()
-                .map_err(|e| Error::Script(e.to_string()))?
-                .retain(|t| t.0.lock().is_ok_and(|s| !s.destroyed));
         }
         result.map_err(|e| {
             if self.context.cancel.is_cancelled() {
