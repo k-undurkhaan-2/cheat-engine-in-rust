@@ -345,7 +345,7 @@ fn collect(entries: &Element, parent: Option<u32>, output: &mut Vec<MemoryRecord
         )
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(0)
-        .saturating_mul(if unicode { 2 } else { 1 });
+        .saturating_mul(if ty == Some(ValueType::Utf16) { 2 } else { 1 });
         output.push(MemoryRecord {
             id,
             parent,

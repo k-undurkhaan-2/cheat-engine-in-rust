@@ -797,3 +797,66 @@ dealloc(foo)</AssemblerScript></CheatEntry></CheatEntries></CheatEntry></CheatEn
     assert_eq!(restored.lua_script(), "answer=42");
     assert!(lua_sections("[ENABLE]\n{$lua}\nif syntaxcheck then return end\nwriteInteger(123,1)\n[DISABLE]\n{$lua}\nwriteInteger(123,0)").is_ok());
 }
+
+#[test]
+fn ct_byte_lengths_ignore_preserved_unicode_metadata() {
+    let mut table = CheatTable::default();
+    let id = table.add("Value", ValueType::Utf16, "1000", None).unwrap();
+    table.set(id, "length", "3").unwrap();
+    assert_eq!(table.record(id).unwrap().length, 6);
+
+    table.set(id, "type", "bytes").unwrap();
+    let record = table.record(id).unwrap();
+    assert_eq!(record.value_type, Some(ValueType::Bytes));
+    assert_eq!(record.length, 1);
+    table.set(id, "length", "3").unwrap();
+
+    let xml = table.to_xml().unwrap();
+    assert!(xml.contains("<Unicode>1</Unicode>"));
+    let restored = CheatTable::parse(&xml).unwrap();
+    assert_eq!(restored.record(id).unwrap().length, 3);
+
+    table.set(id, "type", "utf8").unwrap();
+    table.set(id, "length", "3").unwrap();
+    assert_eq!(table.record(id).unwrap().length, 3);
+    table.set(id, "type", "utf16").unwrap();
+    table.set(id, "length", "3").unwrap();
+    assert_eq!(table.record(id).unwrap().length, 6);
+}
+
+#[test]
+fn ct_converted_byte_record_respects_read_write_and_freeze_bounds() {
+    let memory = Mock::new(vec![0xAA, 0xBB]);
+    let context = ScriptContext::new(memory.clone());
+    let id = {
+        let mut table = context.table.lock().unwrap();
+        let id = table.add("Value", ValueType::Utf16, "1000", None).unwrap();
+        table.set(id, "type", "bytes").unwrap();
+        id
+    };
+
+    assert!(
+        context
+            .write_record(id, "11 22", true)
+            .unwrap_err()
+            .to_string()
+            .contains("value exceeds record length")
+    );
+    assert_eq!(*memory.data.lock().unwrap(), [0xAA, 0xBB]);
+    assert_eq!(context.write_record(id, "11", true).unwrap(), 1);
+    assert_eq!(*memory.data.lock().unwrap(), [0x11, 0xBB]);
+
+    // Activation must not read the adjacent byte, even if it is unreadable.
+    *memory.hole.lock().unwrap() = Some(0x1001..0x1002);
+    context.set_active(id, true).unwrap();
+    assert!(context.freezes.active(id));
+    memory.write(0x1000, &[0x99, 0xCC]).unwrap();
+    for _ in 0..200 {
+        if memory.data.lock().unwrap()[0] == 0x11 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    context.freezes.shutdown();
+    assert_eq!(*memory.data.lock().unwrap(), [0x11, 0xCC]);
+}
