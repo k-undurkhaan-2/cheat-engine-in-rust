@@ -1,5 +1,10 @@
 # Performance methodology
 
+The [scan optimization report](scan-optimization.md) records the subsequent
+exact-f32 comparison, including all intermediate and final samples. On this
+host the 1 GiB median changed from 17.433 to 1.365 seconds after adaptive sparse
+snapshots and buffered worker files; read-latency variation remains visible.
+
 Normal scan results include `worker_timings`: read, match, and snapshot I/O wall
 seconds summed across workers. These phases help locate bottlenecks; concurrent
 workers overlap, so their sum is not the end-to-end `elapsed_seconds` and is not

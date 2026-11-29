@@ -128,6 +128,10 @@ Compilation and execution timings are separate. See [benchmark methodology and
 baseline](docs/benchmark.md). Relative performance against Cheat Engine is not
 claimed by this release.
 
+The [scan optimization measurements](docs/scan-optimization.md) include before
+and after results for sparse exact-f32 scans, dense/rescan controls, source
+revisions, and the complete raw reports.
+
 For a focused exact-float measurement with one `100.0f` per 64 KiB, run
 `.\scripts\measure-scans.ps1`. It records three repetitions at each standard size,
 including executable SHA-256, source revision, resource counters, and scan phase

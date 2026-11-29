@@ -1,0 +1,49 @@
+{
+  "sampled_at": "2026-11-29T15:26:26.9205840+08:00",
+  "context": "Collected during validation rebuild, after the initial sparse-file benchmarks; not a per-sample measurement.",
+  "os": {
+    "TotalVisibleMemorySize": 8068836,
+    "FreePhysicalMemory": 395828,
+    "TotalVirtualMemorySize": 33234640,
+    "FreeVirtualMemory": 3488096
+  },
+  "memory": {
+    "AvailableMBytes": 379,
+    "PagesInputPersec": 9043,
+    "PageReadsPersec": 3720,
+    "CommittedBytes": 30462029824,
+    "CommitLimit": 34032271360
+  },
+  "disks": [
+    {
+      "Name": "0 D:",
+      "CurrentDiskQueueLength": 1,
+      "DiskReadBytesPersec": 6940188,
+      "DiskWriteBytesPersec": 0
+    },
+    {
+      "Name": "1 C:",
+      "CurrentDiskQueueLength": 0,
+      "DiskReadBytesPersec": 4814539,
+      "DiskWriteBytesPersec": 2916499
+    },
+    {
+      "Name": "2 G:",
+      "CurrentDiskQueueLength": 0,
+      "DiskReadBytesPersec": 0,
+      "DiskWriteBytesPersec": 0
+    },
+    {
+      "Name": "3 H:",
+      "CurrentDiskQueueLength": 0,
+      "DiskReadBytesPersec": 0,
+      "DiskWriteBytesPersec": 0
+    },
+    {
+      "Name": "_Total",
+      "CurrentDiskQueueLength": 1,
+      "DiskReadBytesPersec": 11754728,
+      "DiskWriteBytesPersec": 2916499
+    }
+  ]
+}
