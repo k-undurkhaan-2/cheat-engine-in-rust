@@ -100,6 +100,7 @@ Windows paths with **single quotes** to preserve backslashes. Use `cer --help`,
   enables unaligned scanning. `--epsilon` specifies absolute float tolerance.
 - Snapshots use compact offsets and sampled values for sparse results, and raw
   bytes plus candidate bitmaps for dense results. Empty blocks need no file.
+  Each worker appends its blocks to one file to avoid many tiny files.
   The default is up to four workers and a 256 MiB scanner buffer budget. Results
   are paginated and do not allocate a vector containing every matching address.
 - `sdk/cer.hpp` defines the versioned C++ ABI and typed helpers. Both modes load

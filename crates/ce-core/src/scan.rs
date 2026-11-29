@@ -5,7 +5,7 @@ use serde::Serialize;
 use std::{
     cmp::Ordering,
     fs::File,
-    io::{Read, Write},
+    io::{BufWriter, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -131,6 +131,11 @@ enum SnapshotStorage {
     Dense,
     Sparse,
 }
+#[derive(Clone, Copy, Default)]
+struct SnapshotLocation {
+    file: usize,
+    offset: u64,
+}
 #[derive(Clone)]
 struct Block {
     base: u64,
@@ -141,6 +146,7 @@ struct Block {
     timings: ScanTimings,
     storage: SnapshotStorage,
     snapshot_bytes: u64,
+    location: SnapshotLocation,
 }
 struct Generation {
     directory: TempDir,
@@ -251,8 +257,13 @@ impl Predicate {
         }
     }
 }
-fn block_path(directory: &Path, index: usize) -> PathBuf {
-    directory.join(format!("{index:08x}.bin"))
+fn snapshot_path(directory: &Path, file: usize) -> PathBuf {
+    directory.join(format!("worker-{file:02x}.bin"))
+}
+fn open_snapshot(directory: &Path, block: &Block) -> Result<File> {
+    let mut file = File::open(snapshot_path(directory, block.location.file))?;
+    file.seek(SeekFrom::Start(block.location.offset))?;
+    Ok(file)
 }
 fn bit(mask: &[u8], index: usize) -> bool {
     mask[index / 8] & (1 << (index % 8)) != 0
@@ -332,12 +343,23 @@ impl ScanSession {
             AtomicOrdering::Relaxed,
         );
         let cursor = AtomicUsize::new(0);
+        let worker_ids = AtomicUsize::new(0);
+        let flush_seconds = Mutex::new(0.0);
         let outputs: Mutex<Vec<Option<Block>>> = Mutex::new(vec![None; blocks.len()]);
         let error = Mutex::new(None);
         std::thread::scope(|scope| {
             for _ in 0..workers.min(blocks.len().max(1)) {
                 scope.spawn(|| {
                     let mut buffers = Buffers::default();
+                    let mut writer = SnapshotWriter {
+                        directory: stage.path(),
+                        location: SnapshotLocation {
+                            file: worker_ids.fetch_add(1, AtomicOrdering::Relaxed),
+                            offset: 0,
+                        },
+                        capacity: chunk.min(64 * 1024),
+                        file: None,
+                    };
                     loop {
                         if error.lock().expect("worker error lock").is_some() {
                             break;
@@ -349,8 +371,7 @@ impl ScanSession {
                         let result = process_block(
                             &*self.memory,
                             &blocks[index],
-                            index,
-                            stage.path(),
+                            &mut writer,
                             previous,
                             &predicate,
                             self.value_type,
@@ -371,6 +392,12 @@ impl ScanSession {
                             }
                         }
                     }
+                    let started = Instant::now();
+                    if let Err(e) = writer.flush() {
+                        *error.lock().expect("worker error lock") = Some(e);
+                    }
+                    *flush_seconds.lock().expect("worker flush timing lock") +=
+                        started.elapsed().as_secs_f64();
                 });
             }
         });
@@ -405,7 +432,13 @@ impl ScanSession {
             worker_timings: ScanTimings {
                 read_seconds: blocks.iter().map(|b| b.timings.read_seconds).sum(),
                 match_seconds: blocks.iter().map(|b| b.timings.match_seconds).sum(),
-                snapshot_seconds: blocks.iter().map(|b| b.timings.snapshot_seconds).sum(),
+                snapshot_seconds: blocks
+                    .iter()
+                    .map(|b| b.timings.snapshot_seconds)
+                    .sum::<f64>()
+                    + flush_seconds
+                        .into_inner()
+                        .expect("worker flush timing lock"),
             },
         };
         self.width = predicate.width;
@@ -468,6 +501,7 @@ impl ScanSession {
                     timings: ScanTimings::default(),
                     storage: SnapshotStorage::Empty,
                     snapshot_bytes: 0,
+                    location: SnapshotLocation::default(),
                 });
                 base += body as u64;
             }
@@ -487,12 +521,12 @@ impl ScanSession {
         if limit == 0 {
             return Ok(output);
         }
-        for (index, block) in generation.blocks.iter().enumerate() {
+        for block in &generation.blocks {
             if remaining >= block.matches {
                 remaining -= block.matches;
                 continue;
             }
-            let mut file = File::open(block_path(generation.directory.path(), index))?;
+            let mut file = open_snapshot(generation.directory.path(), block)?;
             if matches!(block.storage, SnapshotStorage::Sparse) {
                 let mut records = vec![0; block.snapshot_bytes as usize];
                 file.read_exact(&mut records)?;
@@ -544,6 +578,35 @@ struct Buffers {
     sparse: Vec<u8>,
 }
 
+struct SnapshotWriter<'a> {
+    directory: &'a Path,
+    location: SnapshotLocation,
+    capacity: usize,
+    file: Option<BufWriter<File>>,
+}
+impl SnapshotWriter<'_> {
+    fn write_all(&mut self, bytes: &[u8]) -> Result<()> {
+        if self.file.is_none() {
+            self.file = Some(BufWriter::with_capacity(
+                self.capacity,
+                File::create(snapshot_path(self.directory, self.location.file))?,
+            ));
+        }
+        self.file
+            .as_mut()
+            .expect("opened snapshot")
+            .write_all(bytes)?;
+        self.location.offset += bytes.len() as u64;
+        Ok(())
+    }
+    fn flush(&mut self) -> Result<()> {
+        if let Some(file) = &mut self.file {
+            file.flush()?;
+        }
+        Ok(())
+    }
+}
+
 fn candidate_offsets(mask: &[u8]) -> impl Iterator<Item = usize> + '_ {
     mask.iter().enumerate().flat_map(|(byte, &bits)| {
         let mut remaining = bits;
@@ -573,14 +636,8 @@ fn sparse_offset(record: &[u8], block: &Block, width: usize) -> Result<usize> {
     Ok(offset)
 }
 
-fn load_previous(
-    directory: &Path,
-    index: usize,
-    block: &Block,
-    width: usize,
-    b: &mut Buffers,
-) -> Result<()> {
-    let mut file = File::open(block_path(directory, index))?;
+fn load_previous(directory: &Path, block: &Block, width: usize, b: &mut Buffers) -> Result<()> {
+    let mut file = open_snapshot(directory, block)?;
     b.old.resize(block.read_len, 0);
     b.old_mask.resize(block.body.div_ceil(8), 0);
     match block.storage {
@@ -604,18 +661,17 @@ fn load_previous(
 }
 
 fn save_snapshot(
-    directory: &Path,
-    index: usize,
+    writer: &mut SnapshotWriter<'_>,
     width: usize,
     matches: u64,
     b: &mut Buffers,
-) -> Result<(SnapshotStorage, u64)> {
+) -> Result<(SnapshotStorage, u64, SnapshotLocation)> {
     if matches == 0 {
-        return Ok((SnapshotStorage::Empty, 0));
+        return Ok((SnapshotStorage::Empty, 0, SnapshotLocation::default()));
     }
     let dense_bytes = (b.data.len() + b.mask.len()) as u64;
     let sparse_bytes = matches.saturating_mul((8 + width) as u64);
-    let mut file = File::create(block_path(directory, index))?;
+    let location = writer.location;
     let (storage, bytes) = if sparse_bytes < dense_bytes {
         b.sparse.clear();
         b.sparse.reserve(sparse_bytes as usize);
@@ -623,22 +679,20 @@ fn save_snapshot(
             b.sparse.extend_from_slice(&(i as u64).to_le_bytes());
             b.sparse.extend_from_slice(&b.data[i..i + width]);
         }
-        file.write_all(&b.sparse)?;
+        writer.write_all(&b.sparse)?;
         (SnapshotStorage::Sparse, sparse_bytes)
     } else {
-        file.write_all(&b.data)?;
-        file.write_all(&b.mask)?;
+        writer.write_all(&b.data)?;
+        writer.write_all(&b.mask)?;
         (SnapshotStorage::Dense, dense_bytes)
     };
-    file.flush()?;
-    Ok((storage, bytes))
+    Ok((storage, bytes, location))
 }
 #[allow(clippy::too_many_arguments)]
 fn process_block(
     memory: &dyn MemoryAccess,
     block: &Block,
-    index: usize,
-    output: &Path,
+    writer: &mut SnapshotWriter<'_>,
     previous: Option<&Path>,
     predicate: &Predicate,
     ty: ValueType,
@@ -686,7 +740,7 @@ fn process_block(
     b.mask.resize(mask_len, 0);
     b.mask.fill(0);
     if let Some(previous) = previous {
-        load_previous(previous, index, block, predicate.width, b)?;
+        load_previous(previous, block, predicate.width, b)?;
     }
     let snapshot_read_seconds = snapshot_started.elapsed().as_secs_f64();
     let match_started = Instant::now();
@@ -717,7 +771,7 @@ fn process_block(
     }
     let match_seconds = match_started.elapsed().as_secs_f64();
     let snapshot_started = Instant::now();
-    let (storage, snapshot_bytes) = save_snapshot(output, index, predicate.width, matches, b)?;
+    let (storage, snapshot_bytes, location) = save_snapshot(writer, predicate.width, matches, b)?;
     Ok(Block {
         matches,
         unreadable: if all_read {
@@ -727,6 +781,7 @@ fn process_block(
         },
         storage,
         snapshot_bytes,
+        location,
         timings: ScanTimings {
             read_seconds,
             match_seconds,

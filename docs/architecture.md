@@ -29,6 +29,10 @@ sampled bytes plus the bitmap for dense results, or eight-byte block-relative
 offsets plus actual sampled values for sparse results. Blocks with no candidates
 need no snapshot file. Unknown initial and high-hit-rate scans retain the dense
 format rather than materializing an address/value record for every candidate.
+Each worker appends its blocks to one buffered file and records their offsets,
+avoiding a file per block. The write buffer is at most 64 KiB and no larger than
+the configured block size. All workers must flush successfully before a new
+generation is published; flush errors preserve the previous generation too.
 
 Rescans read the previous generation and retain only candidates that pass the new
 predicate. Blocks without candidates are skipped; other blocks are read in full.

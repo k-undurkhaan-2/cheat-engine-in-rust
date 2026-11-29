@@ -472,6 +472,76 @@ fn dense_snapshots_shrink_to_sparse_and_empty_without_losing_history() {
 }
 
 #[test]
+fn packed_snapshots_preserve_mixed_blocks_and_flush_before_publication() {
+    let mut values = vec![0_u32; 64 * 32];
+    for (block, values) in values.chunks_mut(32).enumerate() {
+        match block % 3 {
+            0 => values.fill(7),
+            1 => values[31] = 7,
+            _ => {}
+        }
+    }
+    let expected: Vec<u64> = values
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| **v == 7)
+        .map(|(i, _)| 0x1000 + (i * 4) as u64)
+        .collect();
+    for workers in [1, 4] {
+        let root = tempfile::tempdir().unwrap();
+        let memory = Mock::new(values.iter().flat_map(|v| v.to_le_bytes()).collect());
+        let mut scan = ScanSession::new(
+            memory.clone(),
+            ValueType::U32,
+            options(root.path(), workers),
+        );
+        let cancel = Cancellation::default();
+        scan.first(ScanQuery::exact("7"), &cancel).unwrap();
+        assert_eq!(
+            scan.page(0, 10000)
+                .unwrap()
+                .iter()
+                .map(|r| r.address)
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(
+            scan.page(29, 12)
+                .unwrap()
+                .iter()
+                .map(|r| r.address)
+                .collect::<Vec<_>>(),
+            expected[29..41]
+        );
+        let changed: Vec<u64> = expected.iter().copied().step_by(2).collect();
+        for address in &changed {
+            memory.write(*address, &8_u32.to_le_bytes()).unwrap();
+        }
+        scan.next(ScanQuery::mode(ScanMode::Changed), &cancel)
+            .unwrap();
+        let page = scan.page(0, 10000).unwrap();
+        assert_eq!(page.iter().map(|r| r.address).collect::<Vec<_>>(), changed);
+        assert!(page.iter().all(|r| r.value == "8"));
+
+        let generations: Vec<_> = std::fs::read_dir(root.path())
+            .unwrap()
+            .map(|e| e.unwrap())
+            .collect();
+        assert_eq!(generations.len(), 1);
+        let files: Vec<_> = std::fs::read_dir(generations[0].path())
+            .unwrap()
+            .map(|e| e.unwrap().metadata().unwrap())
+            .collect();
+        assert!(!files.is_empty());
+        assert!(files.len() <= workers);
+        assert_eq!(
+            files.iter().map(|f| f.len()).sum::<u64>(),
+            scan.stats().unwrap().snapshot_bytes
+        );
+    }
+}
+
+#[test]
 fn sparse_float_values_preserve_signed_zero_and_epsilon_matches() {
     let mut data: Vec<u8> = [f32::NAN; 1024]
         .iter()
