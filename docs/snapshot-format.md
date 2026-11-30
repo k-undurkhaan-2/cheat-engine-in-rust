@@ -1,4 +1,13 @@
-# CER snapshot directory format, version 1
+# CER snapshot directory format, versions 1 and 2
+
+New datasets use version 2. Both Rust and Python accept versions 1 and 2 and
+require each frame's version to match its manifest. The binary layouts below
+are unchanged. V2 adds `rounding` to query definitions and `copy_on_write` plus
+`address_suffix` to selection options; it also admits threshold/delta modes.
+Region COW metadata is `true`, `false`, or unknown (`null`/absent). Old V1 frames
+remain unknown, never inferred as false. Defaults are omitted in serialized
+definitions to retain V1 compatibility. V1 can be appended using its original
+definition; new query/filter semantics are rejected before publication.
 
 All binary integers and values are little-endian. JSON is UTF-8. Text addresses
 are `0x` followed by 16 hexadecimal digits. Timestamps ending `_us` are Unix UTC

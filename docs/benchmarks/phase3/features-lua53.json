@@ -1,0 +1,2845 @@
+{
+  "schema_version": 1,
+  "source_revision": "d69de9acd64606a5ba74464ef9ab0f0d6d8b4df9",
+  "source_dirty": true,
+  "executable_sha256": "211135C5047B791A875F782456DE28234788CDC57BEB05992BD422F7EF71F768",
+  "launcher_sha256": "211135C5047B791A875F782456DE28234788CDC57BEB05992BD422F7EF71F768",
+  "runtime": {
+    "host_pointer_width": 8,
+    "lua_release": "5.3.6",
+    "lua_version": "5.3",
+    "tool_version": "0.1.0"
+  },
+  "lua_version": "5.3",
+  "timestamp": "2026-11-30T23:00:40.8799075+08:00",
+  "processor": "Intel64 Family 6 Model 151 Stepping 5, GenuineIntel",
+  "results": [
+    {
+      "expected_paths": 1024,
+      "pointer_alignment": 4096,
+      "pointer_seed_stride": 65536,
+      "scenario": "phase3",
+      "seed": "5eedcafef00d1234",
+      "size_mib": 64,
+      "stages": [
+        {
+          "cpu_seconds": 0.015625,
+          "data": {
+            "complete": true,
+            "elapsed_seconds": 0.0305787,
+            "matches": 1024,
+            "peak_snapshot_bytes": 12288,
+            "scanned_bytes": 67108864,
+            "snapshot_bytes": 12288,
+            "unreadable_bytes": 0,
+            "worker_timings": {
+              "match_seconds": 0.08439840000000001,
+              "read_seconds": 0.012660799999999998,
+              "snapshot_seconds": 0.0091997
+            }
+          },
+          "elapsed_seconds": 0.0310607,
+          "final_disk_bytes": 12288,
+          "initial_disk_bytes": 0,
+          "operation": "greater-than",
+          "peak_working_set": 10293248,
+          "requested_read_bytes": 67109053,
+          "sampled_peak_disk_bytes": 12288,
+          "transferred_read_bytes": 67109053
+        },
+        {
+          "cpu_seconds": 0.171875,
+          "data": {
+            "pages": 1000,
+            "physical_read_bytes": 0,
+            "records": 1024
+          },
+          "elapsed_seconds": 0.346645,
+          "final_disk_bytes": 12288,
+          "initial_disk_bytes": 12288,
+          "operation": "sparse-pages",
+          "peak_working_set": 10293248,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 12288,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.078125,
+          "data": {
+            "pages": 1000,
+            "physical_read_bytes": 0,
+            "records": 16777216
+          },
+          "elapsed_seconds": 0.1627454,
+          "final_disk_bytes": 75497661,
+          "initial_disk_bytes": 75497661,
+          "operation": "dense-pages",
+          "peak_working_set": 10436608,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 75497661,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.015625,
+          "data": {
+            "complete": true,
+            "elapsed_seconds": 0.0182594,
+            "matches": 1024,
+            "peak_snapshot_bytes": 24576,
+            "scanned_bytes": 67108864,
+            "snapshot_bytes": 12288,
+            "unreadable_bytes": 0,
+            "worker_timings": {
+              "match_seconds": 0.0292165,
+              "read_seconds": 0.011472300000000003,
+              "snapshot_seconds": 0.026274199999999994
+            }
+          },
+          "elapsed_seconds": 0.0194884,
+          "final_disk_bytes": 12288,
+          "initial_disk_bytes": 12288,
+          "operation": "increased-by",
+          "peak_working_set": 15310848,
+          "requested_read_bytes": 67109053,
+          "sampled_peak_disk_bytes": 12288,
+          "transferred_read_bytes": 67109053
+        },
+        {
+          "cpu_seconds": 0.5625,
+          "data": {
+            "complete": true,
+            "elapsed_seconds": 0.2406895,
+            "matches": 1028,
+            "peak_snapshot_bytes": 12336,
+            "scanned_bytes": 67108864,
+            "snapshot_bytes": 12336,
+            "unreadable_bytes": 0,
+            "worker_timings": {
+              "match_seconds": 0.8970642999999999,
+              "read_seconds": 0.0171424,
+              "snapshot_seconds": 0.011890000000000001
+            }
+          },
+          "elapsed_seconds": 0.2407038,
+          "final_disk_bytes": 12336,
+          "initial_disk_bytes": 0,
+          "operation": "rounded",
+          "peak_working_set": 15310848,
+          "requested_read_bytes": 67109053,
+          "sampled_peak_disk_bytes": 12336,
+          "transferred_read_bytes": 67109053
+        },
+        {
+          "cpu_seconds": 0.03125,
+          "data": {
+            "alignment": 4096,
+            "complete": true,
+            "file_bytes": 524288,
+            "files": [
+              {
+                "bytes": 262144,
+                "name": "addresses.bin",
+                "sha256": "7e82c50c274e3bfc94e0d652a35022c5eb9efde71ab1c9ae32aa5ceb14988c6f"
+              },
+              {
+                "bytes": 262144,
+                "name": "values.bin",
+                "sha256": "70054d8c7bd50648966ceb91b9249606934d782dc778a3bf7f25b59c7ce5629c"
+              }
+            ],
+            "finished_us": 1796049497126522,
+            "identity": {
+              "creation_time": 134405230953815711,
+              "pid": 39860,
+              "pointer_width": 8
+            },
+            "modules": [
+              {
+                "base": 140700996665344,
+                "name": "cer-test-target.exe",
+                "size": 229376
+              },
+              {
+                "base": 140721555177472,
+                "name": "ntdll.dll",
+                "size": 2195456
+              },
+              {
+                "base": 140721518608384,
+                "name": "KERNEL32.DLL",
+                "size": 802816
+              },
+              {
+                "base": 140721506484224,
+                "name": "KERNELBASE.dll",
+                "size": 4009984
+              },
+              {
+                "base": 140721511923712,
+                "name": "ucrtbase.dll",
+                "size": 1118208
+              },
+              {
+                "base": 140721235755008,
+                "name": "VCRUNTIME140.dll",
+                "size": 122880
+              }
+            ],
+            "options": {
+              "alignment": 4096,
+              "chunk_size": 1048576,
+              "end": "0x000001EBCAB7F040",
+              "executable": null,
+              "kind": null,
+              "memory_budget": 268435456,
+              "module": null,
+              "snapshot_root": "D:\\UserTemp\\llzz\\cer-scans",
+              "start": "0x000001EBC6B7F040",
+              "workers": 4,
+              "writable": null
+            },
+            "peak_file_bytes": 1048576,
+            "pointers": 16384,
+            "readable_bytes": 67108864,
+            "regions": [
+              {
+                "base": 2112162885696,
+                "copy_on_write": false,
+                "executable": false,
+                "kind": "Private",
+                "readable": true,
+                "size": 67108864,
+                "writable": true
+              }
+            ],
+            "requested_bytes": 67108864,
+            "source": {
+              "kind": "live"
+            },
+            "started_us": 1796049496961803,
+            "version": 1
+          },
+          "elapsed_seconds": 0.3439806,
+          "final_disk_bytes": 526148,
+          "initial_disk_bytes": 0,
+          "operation": "pointer-map",
+          "peak_working_set": 15310848,
+          "requested_read_bytes": 67108864,
+          "sampled_peak_disk_bytes": 526148,
+          "transferred_read_bytes": 67108864
+        },
+        {
+          "cpu_seconds": 0.0,
+          "data": {
+            "elapsed_seconds": 0.0564182,
+            "file_bytes": 200704,
+            "matched": 1024,
+            "mismatched": 0,
+            "peak_file_bytes": 1112064,
+            "records": 1024,
+            "search_complete": true,
+            "source_complete": true,
+            "truncated": false,
+            "truncation_reason": null,
+            "unconfirmed": 0,
+            "visited": 1024
+          },
+          "elapsed_seconds": 0.1898263,
+          "final_disk_bytes": 728249,
+          "initial_disk_bytes": 526148,
+          "operation": "pointer-scan",
+          "peak_working_set": 15310848,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 1068868,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.015625,
+          "data": {
+            "elapsed_seconds": 0.0519675,
+            "file_bytes": 200704,
+            "matched": 1024,
+            "mismatched": 0,
+            "peak_file_bytes": 1112064,
+            "records": 1024,
+            "search_complete": true,
+            "source_complete": true,
+            "truncated": false,
+            "truncation_reason": null,
+            "unconfirmed": 0,
+            "visited": 1024
+          },
+          "elapsed_seconds": 0.1863811,
+          "final_disk_bytes": 930351,
+          "initial_disk_bytes": 728249,
+          "operation": "pointer-rescan",
+          "peak_working_set": 15310848,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 1270969,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.0,
+          "data": {
+            "physical_read_bytes": 40000,
+            "records": 10000
+          },
+          "elapsed_seconds": 0.0163872,
+          "final_disk_bytes": 930351,
+          "initial_disk_bytes": 930351,
+          "operation": "ct-batch-read",
+          "peak_working_set": 52760576,
+          "requested_read_bytes": 40000,
+          "sampled_peak_disk_bytes": 930351,
+          "transferred_read_bytes": 40000
+        },
+        {
+          "cpu_seconds": 0.703125,
+          "data": {
+            "physical_write_bytes": 40000,
+            "records": 10000
+          },
+          "elapsed_seconds": 1.9072637000000001,
+          "final_disk_bytes": 930351,
+          "initial_disk_bytes": 930351,
+          "operation": "ct-batch-write",
+          "peak_working_set": 53399552,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 930351,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.046875,
+          "data": {
+            "calls": 100000,
+            "lua_version": "5.3",
+            "physical_read_bytes": 400000
+          },
+          "elapsed_seconds": 0.0893791,
+          "final_disk_bytes": 930351,
+          "initial_disk_bytes": 930351,
+          "operation": "lua-api",
+          "peak_working_set": 53399552,
+          "requested_read_bytes": 400000,
+          "sampled_peak_disk_bytes": 930351,
+          "transferred_read_bytes": 400000
+        }
+      ],
+      "workers": 4,
+      "repeat": 1
+    },
+    {
+      "expected_paths": 1024,
+      "pointer_alignment": 4096,
+      "pointer_seed_stride": 65536,
+      "scenario": "phase3",
+      "seed": "5eedcafef00d1234",
+      "size_mib": 64,
+      "stages": [
+        {
+          "cpu_seconds": 0.015625,
+          "data": {
+            "complete": true,
+            "elapsed_seconds": 0.031084,
+            "matches": 1024,
+            "peak_snapshot_bytes": 12288,
+            "scanned_bytes": 67108864,
+            "snapshot_bytes": 12288,
+            "unreadable_bytes": 0,
+            "worker_timings": {
+              "match_seconds": 0.09237690000000001,
+              "read_seconds": 0.013050400000000004,
+              "snapshot_seconds": 0.0088505
+            }
+          },
+          "elapsed_seconds": 0.0311131,
+          "final_disk_bytes": 12288,
+          "initial_disk_bytes": 0,
+          "operation": "greater-than",
+          "peak_working_set": 10256384,
+          "requested_read_bytes": 67109053,
+          "sampled_peak_disk_bytes": 12288,
+          "transferred_read_bytes": 67109053
+        },
+        {
+          "cpu_seconds": 0.109375,
+          "data": {
+            "pages": 1000,
+            "physical_read_bytes": 0,
+            "records": 1024
+          },
+          "elapsed_seconds": 0.3590293,
+          "final_disk_bytes": 12288,
+          "initial_disk_bytes": 12288,
+          "operation": "sparse-pages",
+          "peak_working_set": 10256384,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 12288,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.078125,
+          "data": {
+            "pages": 1000,
+            "physical_read_bytes": 0,
+            "records": 16777216
+          },
+          "elapsed_seconds": 0.1473439,
+          "final_disk_bytes": 75497661,
+          "initial_disk_bytes": 75497661,
+          "operation": "dense-pages",
+          "peak_working_set": 10534912,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 75497661,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.015625,
+          "data": {
+            "complete": true,
+            "elapsed_seconds": 0.015704,
+            "matches": 1024,
+            "peak_snapshot_bytes": 24576,
+            "scanned_bytes": 67108864,
+            "snapshot_bytes": 12288,
+            "unreadable_bytes": 0,
+            "worker_timings": {
+              "match_seconds": 0.02549599999999999,
+              "read_seconds": 0.0132386,
+              "snapshot_seconds": 0.018747899999999994
+            }
+          },
+          "elapsed_seconds": 0.0169455,
+          "final_disk_bytes": 12288,
+          "initial_disk_bytes": 12288,
+          "operation": "increased-by",
+          "peak_working_set": 15376384,
+          "requested_read_bytes": 67109053,
+          "sampled_peak_disk_bytes": 12288,
+          "transferred_read_bytes": 67109053
+        },
+        {
+          "cpu_seconds": 0.484375,
+          "data": {
+            "complete": true,
+            "elapsed_seconds": 0.2466044,
+            "matches": 1028,
+            "peak_snapshot_bytes": 12336,
+            "scanned_bytes": 67108864,
+            "snapshot_bytes": 12336,
+            "unreadable_bytes": 0,
+            "worker_timings": {
+              "match_seconds": 0.9261109000000003,
+              "read_seconds": 0.016291899999999995,
+              "snapshot_seconds": 0.007432799999999998
+            }
+          },
+          "elapsed_seconds": 0.2466315,
+          "final_disk_bytes": 12336,
+          "initial_disk_bytes": 0,
+          "operation": "rounded",
+          "peak_working_set": 15376384,
+          "requested_read_bytes": 67109053,
+          "sampled_peak_disk_bytes": 12336,
+          "transferred_read_bytes": 67109053
+        },
+        {
+          "cpu_seconds": 0.0,
+          "data": {
+            "alignment": 4096,
+            "complete": true,
+            "file_bytes": 524288,
+            "files": [
+              {
+                "bytes": 262144,
+                "name": "addresses.bin",
+                "sha256": "d89e57dfe4a176190e45f9a39e471324f274f87163639668819fa8e582daee9b"
+              },
+              {
+                "bytes": 262144,
+                "name": "values.bin",
+                "sha256": "e3008832cb713b6c0b72a76aa6c0e98a95fe387ef34616efbcd50b5087adecdd"
+              }
+            ],
+            "finished_us": 1796049501659336,
+            "identity": {
+              "creation_time": 134405230999942715,
+              "pid": 53092,
+              "pointer_width": 8
+            },
+            "modules": [
+              {
+                "base": 140700996665344,
+                "name": "cer-test-target.exe",
+                "size": 229376
+              },
+              {
+                "base": 140721555177472,
+                "name": "ntdll.dll",
+                "size": 2195456
+              },
+              {
+                "base": 140721518608384,
+                "name": "KERNEL32.DLL",
+                "size": 802816
+              },
+              {
+                "base": 140721506484224,
+                "name": "KERNELBASE.dll",
+                "size": 4009984
+              },
+              {
+                "base": 140721511923712,
+                "name": "ucrtbase.dll",
+                "size": 1118208
+              },
+              {
+                "base": 140721235755008,
+                "name": "VCRUNTIME140.dll",
+                "size": 122880
+              }
+            ],
+            "options": {
+              "alignment": 4096,
+              "chunk_size": 1048576,
+              "end": "0x000001C3CC009040",
+              "executable": null,
+              "kind": null,
+              "memory_budget": 268435456,
+              "module": null,
+              "snapshot_root": "D:\\UserTemp\\llzz\\cer-scans",
+              "start": "0x000001C3C8009040",
+              "workers": 4,
+              "writable": null
+            },
+            "peak_file_bytes": 1048576,
+            "pointers": 16384,
+            "readable_bytes": 67108864,
+            "regions": [
+              {
+                "base": 1940385730624,
+                "copy_on_write": false,
+                "executable": false,
+                "kind": "Private",
+                "readable": true,
+                "size": 67108864,
+                "writable": true
+              }
+            ],
+            "requested_bytes": 67108864,
+            "source": {
+              "kind": "live"
+            },
+            "started_us": 1796049501579552,
+            "version": 1
+          },
+          "elapsed_seconds": 0.2349477,
+          "final_disk_bytes": 526148,
+          "initial_disk_bytes": 0,
+          "operation": "pointer-map",
+          "peak_working_set": 15376384,
+          "requested_read_bytes": 67108864,
+          "sampled_peak_disk_bytes": 526148,
+          "transferred_read_bytes": 67108864
+        },
+        {
+          "cpu_seconds": 0.0,
+          "data": {
+            "elapsed_seconds": 0.0441649,
+            "file_bytes": 200704,
+            "matched": 1024,
+            "mismatched": 0,
+            "peak_file_bytes": 1112064,
+            "records": 1024,
+            "search_complete": true,
+            "source_complete": true,
+            "truncated": false,
+            "truncation_reason": null,
+            "unconfirmed": 0,
+            "visited": 1024
+          },
+          "elapsed_seconds": 0.1612086,
+          "final_disk_bytes": 728249,
+          "initial_disk_bytes": 526148,
+          "operation": "pointer-scan",
+          "peak_working_set": 15376384,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 1068868,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.015625,
+          "data": {
+            "elapsed_seconds": 0.0450835,
+            "file_bytes": 200704,
+            "matched": 1024,
+            "mismatched": 0,
+            "peak_file_bytes": 1112064,
+            "records": 1024,
+            "search_complete": true,
+            "source_complete": true,
+            "truncated": false,
+            "truncation_reason": null,
+            "unconfirmed": 0,
+            "visited": 1024
+          },
+          "elapsed_seconds": 0.3294178,
+          "final_disk_bytes": 930351,
+          "initial_disk_bytes": 728249,
+          "operation": "pointer-rescan",
+          "peak_working_set": 15376384,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 1270969,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.0,
+          "data": {
+            "physical_read_bytes": 40000,
+            "records": 10000
+          },
+          "elapsed_seconds": 0.0157516,
+          "final_disk_bytes": 930351,
+          "initial_disk_bytes": 930351,
+          "operation": "ct-batch-read",
+          "peak_working_set": 53096448,
+          "requested_read_bytes": 40000,
+          "sampled_peak_disk_bytes": 930351,
+          "transferred_read_bytes": 40000
+        },
+        {
+          "cpu_seconds": 0.6875,
+          "data": {
+            "physical_write_bytes": 40000,
+            "records": 10000
+          },
+          "elapsed_seconds": 1.774015,
+          "final_disk_bytes": 930351,
+          "initial_disk_bytes": 930351,
+          "operation": "ct-batch-write",
+          "peak_working_set": 53161984,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 930351,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.015625,
+          "data": {
+            "calls": 100000,
+            "lua_version": "5.3",
+            "physical_read_bytes": 400000
+          },
+          "elapsed_seconds": 0.0828997,
+          "final_disk_bytes": 930351,
+          "initial_disk_bytes": 930351,
+          "operation": "lua-api",
+          "peak_working_set": 53161984,
+          "requested_read_bytes": 400000,
+          "sampled_peak_disk_bytes": 930351,
+          "transferred_read_bytes": 400000
+        }
+      ],
+      "workers": 4,
+      "repeat": 2
+    },
+    {
+      "expected_paths": 1024,
+      "pointer_alignment": 4096,
+      "pointer_seed_stride": 65536,
+      "scenario": "phase3",
+      "seed": "5eedcafef00d1234",
+      "size_mib": 64,
+      "stages": [
+        {
+          "cpu_seconds": 0.03125,
+          "data": {
+            "complete": true,
+            "elapsed_seconds": 0.0358861,
+            "matches": 1024,
+            "peak_snapshot_bytes": 12288,
+            "scanned_bytes": 67108864,
+            "snapshot_bytes": 12288,
+            "unreadable_bytes": 0,
+            "worker_timings": {
+              "match_seconds": 0.09799730000000004,
+              "read_seconds": 0.023325900000000007,
+              "snapshot_seconds": 0.007724000000000002
+            }
+          },
+          "elapsed_seconds": 0.0359074,
+          "final_disk_bytes": 12288,
+          "initial_disk_bytes": 0,
+          "operation": "greater-than",
+          "peak_working_set": 10383360,
+          "requested_read_bytes": 67109053,
+          "sampled_peak_disk_bytes": 12288,
+          "transferred_read_bytes": 67109053
+        },
+        {
+          "cpu_seconds": 0.140625,
+          "data": {
+            "pages": 1000,
+            "physical_read_bytes": 0,
+            "records": 1024
+          },
+          "elapsed_seconds": 0.3615423,
+          "final_disk_bytes": 12288,
+          "initial_disk_bytes": 12288,
+          "operation": "sparse-pages",
+          "peak_working_set": 10383360,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 12288,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.03125,
+          "data": {
+            "pages": 1000,
+            "physical_read_bytes": 0,
+            "records": 16777216
+          },
+          "elapsed_seconds": 0.1642068,
+          "final_disk_bytes": 75497661,
+          "initial_disk_bytes": 75497661,
+          "operation": "dense-pages",
+          "peak_working_set": 10620928,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 75497661,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.0,
+          "data": {
+            "complete": true,
+            "elapsed_seconds": 0.0197358,
+            "matches": 1024,
+            "peak_snapshot_bytes": 24576,
+            "scanned_bytes": 67108864,
+            "snapshot_bytes": 12288,
+            "unreadable_bytes": 0,
+            "worker_timings": {
+              "match_seconds": 0.02843969999999999,
+              "read_seconds": 0.015529000000000001,
+              "snapshot_seconds": 0.0274365
+            }
+          },
+          "elapsed_seconds": 0.0210045,
+          "final_disk_bytes": 12288,
+          "initial_disk_bytes": 12288,
+          "operation": "increased-by",
+          "peak_working_set": 15458304,
+          "requested_read_bytes": 67109053,
+          "sampled_peak_disk_bytes": 12288,
+          "transferred_read_bytes": 67109053
+        },
+        {
+          "cpu_seconds": 0.546875,
+          "data": {
+            "complete": true,
+            "elapsed_seconds": 0.2450861,
+            "matches": 1028,
+            "peak_snapshot_bytes": 12336,
+            "scanned_bytes": 67108864,
+            "snapshot_bytes": 12336,
+            "unreadable_bytes": 0,
+            "worker_timings": {
+              "match_seconds": 0.9368431,
+              "read_seconds": 0.0159951,
+              "snapshot_seconds": 0.0087164
+            }
+          },
+          "elapsed_seconds": 0.2450992,
+          "final_disk_bytes": 12336,
+          "initial_disk_bytes": 0,
+          "operation": "rounded",
+          "peak_working_set": 15458304,
+          "requested_read_bytes": 67109053,
+          "sampled_peak_disk_bytes": 12336,
+          "transferred_read_bytes": 67109053
+        },
+        {
+          "cpu_seconds": 0.015625,
+          "data": {
+            "alignment": 4096,
+            "complete": true,
+            "file_bytes": 524288,
+            "files": [
+              {
+                "bytes": 262144,
+                "name": "addresses.bin",
+                "sha256": "c1add3d3bb4ee473bd525ec42be19fa07ffcd7d754f62d3b2e448ec57cb33c5f"
+              },
+              {
+                "bytes": 262144,
+                "name": "values.bin",
+                "sha256": "519536914a746f420c77b8b57815bf79295985fca3d8db109e9c338b687d1da7"
+              }
+            ],
+            "finished_us": 1796049506167540,
+            "identity": {
+              "creation_time": 134405231043881014,
+              "pid": 19484,
+              "pointer_width": 8
+            },
+            "modules": [
+              {
+                "base": 140700996665344,
+                "name": "cer-test-target.exe",
+                "size": 229376
+              },
+              {
+                "base": 140721555177472,
+                "name": "ntdll.dll",
+                "size": 2195456
+              },
+              {
+                "base": 140721518608384,
+                "name": "KERNEL32.DLL",
+                "size": 802816
+              },
+              {
+                "base": 140721506484224,
+                "name": "KERNELBASE.dll",
+                "size": 4009984
+              },
+              {
+                "base": 140721511923712,
+                "name": "ucrtbase.dll",
+                "size": 1118208
+              },
+              {
+                "base": 140721235755008,
+                "name": "VCRUNTIME140.dll",
+                "size": 122880
+              }
+            ],
+            "options": {
+              "alignment": 4096,
+              "chunk_size": 1048576,
+              "end": "0x0000017E4861A040",
+              "executable": null,
+              "kind": null,
+              "memory_budget": 268435456,
+              "module": null,
+              "snapshot_root": "D:\\UserTemp\\llzz\\cer-scans",
+              "start": "0x0000017E4461A040",
+              "workers": 4,
+              "writable": null
+            },
+            "peak_file_bytes": 1048576,
+            "pointers": 16384,
+            "readable_bytes": 67108864,
+            "regions": [
+              {
+                "base": 1641824755776,
+                "copy_on_write": false,
+                "executable": false,
+                "kind": "Private",
+                "readable": true,
+                "size": 67108864,
+                "writable": true
+              }
+            ],
+            "requested_bytes": 67108864,
+            "source": {
+              "kind": "live"
+            },
+            "started_us": 1796049506079569,
+            "version": 1
+          },
+          "elapsed_seconds": 0.2600088,
+          "final_disk_bytes": 526148,
+          "initial_disk_bytes": 0,
+          "operation": "pointer-map",
+          "peak_working_set": 15458304,
+          "requested_read_bytes": 67108864,
+          "sampled_peak_disk_bytes": 786432,
+          "transferred_read_bytes": 67108864
+        },
+        {
+          "cpu_seconds": 0.0,
+          "data": {
+            "elapsed_seconds": 0.0497273,
+            "file_bytes": 200704,
+            "matched": 1024,
+            "mismatched": 0,
+            "peak_file_bytes": 1112064,
+            "records": 1024,
+            "search_complete": true,
+            "source_complete": true,
+            "truncated": false,
+            "truncation_reason": null,
+            "unconfirmed": 0,
+            "visited": 1024
+          },
+          "elapsed_seconds": 0.183546,
+          "final_disk_bytes": 728249,
+          "initial_disk_bytes": 526148,
+          "operation": "pointer-scan",
+          "peak_working_set": 15458304,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 1085252,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.0,
+          "data": {
+            "elapsed_seconds": 0.0617437,
+            "file_bytes": 200704,
+            "matched": 1024,
+            "mismatched": 0,
+            "peak_file_bytes": 1112064,
+            "records": 1024,
+            "search_complete": true,
+            "source_complete": true,
+            "truncated": false,
+            "truncation_reason": null,
+            "unconfirmed": 0,
+            "visited": 1024
+          },
+          "elapsed_seconds": 0.2160199,
+          "final_disk_bytes": 930351,
+          "initial_disk_bytes": 728249,
+          "operation": "pointer-rescan",
+          "peak_working_set": 15458304,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 1270969,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.015625,
+          "data": {
+            "physical_read_bytes": 40000,
+            "records": 10000
+          },
+          "elapsed_seconds": 0.0155704,
+          "final_disk_bytes": 930351,
+          "initial_disk_bytes": 930351,
+          "operation": "ct-batch-read",
+          "peak_working_set": 53137408,
+          "requested_read_bytes": 40000,
+          "sampled_peak_disk_bytes": 930351,
+          "transferred_read_bytes": 40000
+        },
+        {
+          "cpu_seconds": 0.65625,
+          "data": {
+            "physical_write_bytes": 40000,
+            "records": 10000
+          },
+          "elapsed_seconds": 1.6538097,
+          "final_disk_bytes": 930351,
+          "initial_disk_bytes": 930351,
+          "operation": "ct-batch-write",
+          "peak_working_set": 53170176,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 930351,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.03125,
+          "data": {
+            "calls": 100000,
+            "lua_version": "5.3",
+            "physical_read_bytes": 400000
+          },
+          "elapsed_seconds": 0.0833088,
+          "final_disk_bytes": 930351,
+          "initial_disk_bytes": 930351,
+          "operation": "lua-api",
+          "peak_working_set": 53170176,
+          "requested_read_bytes": 400000,
+          "sampled_peak_disk_bytes": 930351,
+          "transferred_read_bytes": 400000
+        }
+      ],
+      "workers": 4,
+      "repeat": 3
+    },
+    {
+      "expected_paths": 4096,
+      "pointer_alignment": 4096,
+      "pointer_seed_stride": 65536,
+      "scenario": "phase3",
+      "seed": "5eedcafef00d1234",
+      "size_mib": 256,
+      "stages": [
+        {
+          "cpu_seconds": 0.234375,
+          "data": {
+            "complete": true,
+            "elapsed_seconds": 0.1075755,
+            "matches": 4099,
+            "peak_snapshot_bytes": 49188,
+            "scanned_bytes": 268435456,
+            "snapshot_bytes": 49188,
+            "unreadable_bytes": 0,
+            "worker_timings": {
+              "match_seconds": 0.35544850000000006,
+              "read_seconds": 0.03529600000000001,
+              "snapshot_seconds": 0.020464999999999997
+            }
+          },
+          "elapsed_seconds": 0.1076048,
+          "final_disk_bytes": 49188,
+          "initial_disk_bytes": 0,
+          "operation": "greater-than",
+          "peak_working_set": 10485760,
+          "requested_read_bytes": 268436221,
+          "sampled_peak_disk_bytes": 49188,
+          "transferred_read_bytes": 268436221
+        },
+        {
+          "cpu_seconds": 0.078125,
+          "data": {
+            "pages": 1000,
+            "physical_read_bytes": 0,
+            "records": 4099
+          },
+          "elapsed_seconds": 0.3381588,
+          "final_disk_bytes": 49188,
+          "initial_disk_bytes": 49188,
+          "operation": "sparse-pages",
+          "peak_working_set": 10485760,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 49188,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.09375,
+          "data": {
+            "pages": 1000,
+            "physical_read_bytes": 0,
+            "records": 67108864
+          },
+          "elapsed_seconds": 0.2014247,
+          "final_disk_bytes": 301990653,
+          "initial_disk_bytes": 301990653,
+          "operation": "dense-pages",
+          "peak_working_set": 10702848,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 301990653,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.09375,
+          "data": {
+            "complete": true,
+            "elapsed_seconds": 0.070136,
+            "matches": 4096,
+            "peak_snapshot_bytes": 98304,
+            "scanned_bytes": 268435456,
+            "snapshot_bytes": 49152,
+            "unreadable_bytes": 0,
+            "worker_timings": {
+              "match_seconds": 0.08927320000000005,
+              "read_seconds": 0.05095679999999998,
+              "snapshot_seconds": 0.08914579999999998
+            }
+          },
+          "elapsed_seconds": 0.0720293,
+          "final_disk_bytes": 49152,
+          "initial_disk_bytes": 49152,
+          "operation": "increased-by",
+          "peak_working_set": 15552512,
+          "requested_read_bytes": 268436221,
+          "sampled_peak_disk_bytes": 74304,
+          "transferred_read_bytes": 268436221
+        },
+        {
+          "cpu_seconds": 2.46875,
+          "data": {
+            "complete": true,
+            "elapsed_seconds": 0.9334019,
+            "matches": 4116,
+            "peak_snapshot_bytes": 49392,
+            "scanned_bytes": 268435456,
+            "snapshot_bytes": 49392,
+            "unreadable_bytes": 0,
+            "worker_timings": {
+              "match_seconds": 3.5748785999999986,
+              "read_seconds": 0.055785999999999974,
+              "snapshot_seconds": 0.039519700000000005
+            }
+          },
+          "elapsed_seconds": 0.9334296,
+          "final_disk_bytes": 49392,
+          "initial_disk_bytes": 0,
+          "operation": "rounded",
+          "peak_working_set": 15552512,
+          "requested_read_bytes": 268436221,
+          "sampled_peak_disk_bytes": 49392,
+          "transferred_read_bytes": 268436221
+        },
+        {
+          "cpu_seconds": 0.203125,
+          "data": {
+            "alignment": 4096,
+            "complete": true,
+            "file_bytes": 2097152,
+            "files": [
+              {
+                "bytes": 1048576,
+                "name": "addresses.bin",
+                "sha256": "168d4a78f254185df67c27522b7323560747a7f2fc06d208d467820f39837970"
+              },
+              {
+                "bytes": 1048576,
+                "name": "values.bin",
+                "sha256": "b7121755e9516df4ceeef28e8bbab14e8a7df9830949b78b31260a47cd3e0278"
+              }
+            ],
+            "finished_us": 1796049525673067,
+            "identity": {
+              "creation_time": 134405231086620408,
+              "pid": 10216,
+              "pointer_width": 8
+            },
+            "modules": [
+              {
+                "base": 140700996665344,
+                "name": "cer-test-target.exe",
+                "size": 229376
+              },
+              {
+                "base": 140721555177472,
+                "name": "ntdll.dll",
+                "size": 2195456
+              },
+              {
+                "base": 140721518608384,
+                "name": "KERNEL32.DLL",
+                "size": 802816
+              },
+              {
+                "base": 140721506484224,
+                "name": "KERNELBASE.dll",
+                "size": 4009984
+              },
+              {
+                "base": 140721511923712,
+                "name": "ucrtbase.dll",
+                "size": 1118208
+              },
+              {
+                "base": 140721235755008,
+                "name": "VCRUNTIME140.dll",
+                "size": 122880
+              }
+            ],
+            "options": {
+              "alignment": 4096,
+              "chunk_size": 1048576,
+              "end": "0x000001C3AAC37040",
+              "executable": null,
+              "kind": null,
+              "memory_budget": 268435456,
+              "module": null,
+              "snapshot_root": "D:\\UserTemp\\llzz\\cer-scans",
+              "start": "0x000001C39AC37040",
+              "workers": 4,
+              "writable": null
+            },
+            "peak_file_bytes": 4194304,
+            "pointers": 65536,
+            "readable_bytes": 268435456,
+            "regions": [
+              {
+                "base": 1939626750016,
+                "copy_on_write": false,
+                "executable": false,
+                "kind": "Private",
+                "readable": true,
+                "size": 268435456,
+                "writable": true
+              }
+            ],
+            "requested_bytes": 268435456,
+            "source": {
+              "kind": "live"
+            },
+            "started_us": 1796049525413708,
+            "version": 1
+          },
+          "elapsed_seconds": 0.5147173,
+          "final_disk_bytes": 2099018,
+          "initial_disk_bytes": 0,
+          "operation": "pointer-map",
+          "peak_working_set": 15552512,
+          "requested_read_bytes": 268435456,
+          "sampled_peak_disk_bytes": 2099018,
+          "transferred_read_bytes": 268435456
+        },
+        {
+          "cpu_seconds": 0.03125,
+          "data": {
+            "elapsed_seconds": 0.0618342,
+            "file_bytes": 802816,
+            "matched": 4096,
+            "mismatched": 0,
+            "peak_file_bytes": 4448256,
+            "records": 4096,
+            "search_complete": true,
+            "source_complete": true,
+            "truncated": false,
+            "truncation_reason": null,
+            "unconfirmed": 0,
+            "visited": 4096
+          },
+          "elapsed_seconds": 0.2163655,
+          "final_disk_bytes": 2903231,
+          "initial_disk_bytes": 2099018,
+          "operation": "pointer-scan",
+          "peak_working_set": 15552512,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 4269898,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.03125,
+          "data": {
+            "elapsed_seconds": 0.0770961,
+            "file_bytes": 802816,
+            "matched": 4096,
+            "mismatched": 0,
+            "peak_file_bytes": 4448256,
+            "records": 4096,
+            "search_complete": true,
+            "source_complete": true,
+            "truncated": false,
+            "truncation_reason": null,
+            "unconfirmed": 0,
+            "visited": 4096
+          },
+          "elapsed_seconds": 0.2725252,
+          "final_disk_bytes": 3707445,
+          "initial_disk_bytes": 2903231,
+          "operation": "pointer-rescan",
+          "peak_working_set": 15552512,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 5074111,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.0,
+          "data": {
+            "physical_read_bytes": 40000,
+            "records": 10000
+          },
+          "elapsed_seconds": 0.0163116,
+          "final_disk_bytes": 3707445,
+          "initial_disk_bytes": 3707445,
+          "operation": "ct-batch-read",
+          "peak_working_set": 52793344,
+          "requested_read_bytes": 40000,
+          "sampled_peak_disk_bytes": 3707445,
+          "transferred_read_bytes": 40000
+        },
+        {
+          "cpu_seconds": 6.84375,
+          "data": {
+            "physical_write_bytes": 40000,
+            "records": 10000
+          },
+          "elapsed_seconds": 14.8002882,
+          "final_disk_bytes": 3707445,
+          "initial_disk_bytes": 3707445,
+          "operation": "ct-batch-write",
+          "peak_working_set": 53354496,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 3707445,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.03125,
+          "data": {
+            "calls": 100000,
+            "lua_version": "5.3",
+            "physical_read_bytes": 400000
+          },
+          "elapsed_seconds": 0.0782871,
+          "final_disk_bytes": 3707445,
+          "initial_disk_bytes": 3707445,
+          "operation": "lua-api",
+          "peak_working_set": 53354496,
+          "requested_read_bytes": 400000,
+          "sampled_peak_disk_bytes": 3707445,
+          "transferred_read_bytes": 400000
+        }
+      ],
+      "workers": 4,
+      "repeat": 1
+    },
+    {
+      "expected_paths": 4096,
+      "pointer_alignment": 4096,
+      "pointer_seed_stride": 65536,
+      "scenario": "phase3",
+      "seed": "5eedcafef00d1234",
+      "size_mib": 256,
+      "stages": [
+        {
+          "cpu_seconds": 0.28125,
+          "data": {
+            "complete": true,
+            "elapsed_seconds": 0.09055,
+            "matches": 4099,
+            "peak_snapshot_bytes": 49188,
+            "scanned_bytes": 268435456,
+            "snapshot_bytes": 49188,
+            "unreadable_bytes": 0,
+            "worker_timings": {
+              "match_seconds": 0.28324410000000005,
+              "read_seconds": 0.036421900000000014,
+              "snapshot_seconds": 0.01722430000000002
+            }
+          },
+          "elapsed_seconds": 0.0905813,
+          "final_disk_bytes": 49188,
+          "initial_disk_bytes": 0,
+          "operation": "greater-than",
+          "peak_working_set": 10371072,
+          "requested_read_bytes": 268436221,
+          "sampled_peak_disk_bytes": 49188,
+          "transferred_read_bytes": 268436221
+        },
+        {
+          "cpu_seconds": 0.09375,
+          "data": {
+            "pages": 1000,
+            "physical_read_bytes": 0,
+            "records": 4099
+          },
+          "elapsed_seconds": 0.3199353,
+          "final_disk_bytes": 49188,
+          "initial_disk_bytes": 49188,
+          "operation": "sparse-pages",
+          "peak_working_set": 10371072,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 49188,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.09375,
+          "data": {
+            "pages": 1000,
+            "physical_read_bytes": 0,
+            "records": 67108864
+          },
+          "elapsed_seconds": 2.4266394,
+          "final_disk_bytes": 301990653,
+          "initial_disk_bytes": 301990653,
+          "operation": "dense-pages",
+          "peak_working_set": 10592256,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 301990653,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.0,
+          "data": {
+            "complete": true,
+            "elapsed_seconds": 0.0421243,
+            "matches": 4096,
+            "peak_snapshot_bytes": 98304,
+            "scanned_bytes": 268435456,
+            "snapshot_bytes": 49152,
+            "unreadable_bytes": 0,
+            "worker_timings": {
+              "match_seconds": 0.08493250000000006,
+              "read_seconds": 0.03764069999999995,
+              "snapshot_seconds": 0.041065099999999986
+            }
+          },
+          "elapsed_seconds": 0.043915,
+          "final_disk_bytes": 49152,
+          "initial_disk_bytes": 49152,
+          "operation": "increased-by",
+          "peak_working_set": 15433728,
+          "requested_read_bytes": 268436221,
+          "sampled_peak_disk_bytes": 49152,
+          "transferred_read_bytes": 268436221
+        },
+        {
+          "cpu_seconds": 2.359375,
+          "data": {
+            "complete": true,
+            "elapsed_seconds": 0.9039352,
+            "matches": 4116,
+            "peak_snapshot_bytes": 49392,
+            "scanned_bytes": 268435456,
+            "snapshot_bytes": 49392,
+            "unreadable_bytes": 0,
+            "worker_timings": {
+              "match_seconds": 3.5107085999999983,
+              "read_seconds": 0.05286779999999999,
+              "snapshot_seconds": 0.018189499999999994
+            }
+          },
+          "elapsed_seconds": 0.9039521,
+          "final_disk_bytes": 49392,
+          "initial_disk_bytes": 0,
+          "operation": "rounded",
+          "peak_working_set": 15433728,
+          "requested_read_bytes": 268436221,
+          "sampled_peak_disk_bytes": 49392,
+          "transferred_read_bytes": 268436221
+        },
+        {
+          "cpu_seconds": 0.171875,
+          "data": {
+            "alignment": 4096,
+            "complete": true,
+            "file_bytes": 2097152,
+            "files": [
+              {
+                "bytes": 1048576,
+                "name": "addresses.bin",
+                "sha256": "a8c4ca44407e035de82033e50fe578deb73bc31a1c579e205f63eaa8ae11cf35"
+              },
+              {
+                "bytes": 1048576,
+                "name": "values.bin",
+                "sha256": "587dd4f0ee09d7adc098c90eae772ecdfa3de000162aa950895cdb729e9b9bbb"
+              }
+            ],
+            "finished_us": 1796049557786005,
+            "identity": {
+              "creation_time": 134405231415490330,
+              "pid": 36144,
+              "pointer_width": 8
+            },
+            "modules": [
+              {
+                "base": 140700996665344,
+                "name": "cer-test-target.exe",
+                "size": 229376
+              },
+              {
+                "base": 140721555177472,
+                "name": "ntdll.dll",
+                "size": 2195456
+              },
+              {
+                "base": 140721518608384,
+                "name": "KERNEL32.DLL",
+                "size": 802816
+              },
+              {
+                "base": 140721506484224,
+                "name": "KERNELBASE.dll",
+                "size": 4009984
+              },
+              {
+                "base": 140721511923712,
+                "name": "ucrtbase.dll",
+                "size": 1118208
+              },
+              {
+                "base": 140721235755008,
+                "name": "VCRUNTIME140.dll",
+                "size": 122880
+              }
+            ],
+            "options": {
+              "alignment": 4096,
+              "chunk_size": 1048576,
+              "end": "0x0000024D75D2A040",
+              "executable": null,
+              "kind": null,
+              "memory_budget": 268435456,
+              "module": null,
+              "snapshot_root": "D:\\UserTemp\\llzz\\cer-scans",
+              "start": "0x0000024D65D2A040",
+              "workers": 4,
+              "writable": null
+            },
+            "peak_file_bytes": 4194304,
+            "pointers": 65536,
+            "readable_bytes": 268435456,
+            "regions": [
+              {
+                "base": 2531444039744,
+                "copy_on_write": false,
+                "executable": false,
+                "kind": "Private",
+                "readable": true,
+                "size": 268435456,
+                "writable": true
+              }
+            ],
+            "requested_bytes": 268435456,
+            "source": {
+              "kind": "live"
+            },
+            "started_us": 1796049557461749,
+            "version": 1
+          },
+          "elapsed_seconds": 0.6146265,
+          "final_disk_bytes": 2099018,
+          "initial_disk_bytes": 0,
+          "operation": "pointer-map",
+          "peak_working_set": 15433728,
+          "requested_read_bytes": 268435456,
+          "sampled_peak_disk_bytes": 2099018,
+          "transferred_read_bytes": 268435456
+        },
+        {
+          "cpu_seconds": 0.046875,
+          "data": {
+            "elapsed_seconds": 0.0581899,
+            "file_bytes": 802816,
+            "matched": 4096,
+            "mismatched": 0,
+            "peak_file_bytes": 4448256,
+            "records": 4096,
+            "search_complete": true,
+            "source_complete": true,
+            "truncated": false,
+            "truncation_reason": null,
+            "unconfirmed": 0,
+            "visited": 4096
+          },
+          "elapsed_seconds": 0.2259608,
+          "final_disk_bytes": 2903231,
+          "initial_disk_bytes": 2099018,
+          "operation": "pointer-scan",
+          "peak_working_set": 15433728,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 4269898,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.03125,
+          "data": {
+            "elapsed_seconds": 0.0713238,
+            "file_bytes": 802816,
+            "matched": 4096,
+            "mismatched": 0,
+            "peak_file_bytes": 4448256,
+            "records": 4096,
+            "search_complete": true,
+            "source_complete": true,
+            "truncated": false,
+            "truncation_reason": null,
+            "unconfirmed": 0,
+            "visited": 4096
+          },
+          "elapsed_seconds": 0.2678723,
+          "final_disk_bytes": 3707445,
+          "initial_disk_bytes": 2903231,
+          "operation": "pointer-rescan",
+          "peak_working_set": 15433728,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 5074111,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.0,
+          "data": {
+            "physical_read_bytes": 40000,
+            "records": 10000
+          },
+          "elapsed_seconds": 0.0163986,
+          "final_disk_bytes": 3707445,
+          "initial_disk_bytes": 3707445,
+          "operation": "ct-batch-read",
+          "peak_working_set": 52817920,
+          "requested_read_bytes": 40000,
+          "sampled_peak_disk_bytes": 3707445,
+          "transferred_read_bytes": 40000
+        },
+        {
+          "cpu_seconds": 5.546875,
+          "data": {
+            "physical_write_bytes": 40000,
+            "records": 10000
+          },
+          "elapsed_seconds": 9.7593809,
+          "final_disk_bytes": 3707445,
+          "initial_disk_bytes": 3707445,
+          "operation": "ct-batch-write",
+          "peak_working_set": 53436416,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 3707445,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.03125,
+          "data": {
+            "calls": 100000,
+            "lua_version": "5.3",
+            "physical_read_bytes": 400000
+          },
+          "elapsed_seconds": 0.0779668,
+          "final_disk_bytes": 3707445,
+          "initial_disk_bytes": 3707445,
+          "operation": "lua-api",
+          "peak_working_set": 53436416,
+          "requested_read_bytes": 400000,
+          "sampled_peak_disk_bytes": 3707445,
+          "transferred_read_bytes": 400000
+        }
+      ],
+      "workers": 4,
+      "repeat": 2
+    },
+    {
+      "expected_paths": 4096,
+      "pointer_alignment": 4096,
+      "pointer_seed_stride": 65536,
+      "scenario": "phase3",
+      "seed": "5eedcafef00d1234",
+      "size_mib": 256,
+      "stages": [
+        {
+          "cpu_seconds": 0.234375,
+          "data": {
+            "complete": true,
+            "elapsed_seconds": 0.0946371,
+            "matches": 4099,
+            "peak_snapshot_bytes": 49188,
+            "scanned_bytes": 268435456,
+            "snapshot_bytes": 49188,
+            "unreadable_bytes": 0,
+            "worker_timings": {
+              "match_seconds": 0.3100672000000001,
+              "read_seconds": 0.034176399999999996,
+              "snapshot_seconds": 0.01964420000000001
+            }
+          },
+          "elapsed_seconds": 0.0946717,
+          "final_disk_bytes": 49188,
+          "initial_disk_bytes": 0,
+          "operation": "greater-than",
+          "peak_working_set": 10407936,
+          "requested_read_bytes": 268436221,
+          "sampled_peak_disk_bytes": 49188,
+          "transferred_read_bytes": 268436221
+        },
+        {
+          "cpu_seconds": 0.078125,
+          "data": {
+            "pages": 1000,
+            "physical_read_bytes": 0,
+            "records": 4099
+          },
+          "elapsed_seconds": 0.3270373,
+          "final_disk_bytes": 49188,
+          "initial_disk_bytes": 49188,
+          "operation": "sparse-pages",
+          "peak_working_set": 10407936,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 49188,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.046875,
+          "data": {
+            "pages": 1000,
+            "physical_read_bytes": 0,
+            "records": 67108864
+          },
+          "elapsed_seconds": 0.135977,
+          "final_disk_bytes": 301990653,
+          "initial_disk_bytes": 301990653,
+          "operation": "dense-pages",
+          "peak_working_set": 10543104,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 301990653,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.046875,
+          "data": {
+            "complete": true,
+            "elapsed_seconds": 0.0412331,
+            "matches": 4096,
+            "peak_snapshot_bytes": 98304,
+            "scanned_bytes": 268435456,
+            "snapshot_bytes": 49152,
+            "unreadable_bytes": 0,
+            "worker_timings": {
+              "match_seconds": 0.07496930000000009,
+              "read_seconds": 0.033854099999999984,
+              "snapshot_seconds": 0.05061469999999993
+            }
+          },
+          "elapsed_seconds": 0.0426692,
+          "final_disk_bytes": 49152,
+          "initial_disk_bytes": 49152,
+          "operation": "increased-by",
+          "peak_working_set": 15507456,
+          "requested_read_bytes": 268436221,
+          "sampled_peak_disk_bytes": 49152,
+          "transferred_read_bytes": 268436221
+        },
+        {
+          "cpu_seconds": 2.625,
+          "data": {
+            "complete": true,
+            "elapsed_seconds": 0.8749887,
+            "matches": 4116,
+            "peak_snapshot_bytes": 49392,
+            "scanned_bytes": 268435456,
+            "snapshot_bytes": 49392,
+            "unreadable_bytes": 0,
+            "worker_timings": {
+              "match_seconds": 3.4181662999999975,
+              "read_seconds": 0.039629899999999996,
+              "snapshot_seconds": 0.017981900000000002
+            }
+          },
+          "elapsed_seconds": 0.8750104,
+          "final_disk_bytes": 49392,
+          "initial_disk_bytes": 0,
+          "operation": "rounded",
+          "peak_working_set": 15507456,
+          "requested_read_bytes": 268436221,
+          "sampled_peak_disk_bytes": 49392,
+          "transferred_read_bytes": 268436221
+        },
+        {
+          "cpu_seconds": 0.1875,
+          "data": {
+            "alignment": 4096,
+            "complete": true,
+            "file_bytes": 2097152,
+            "files": [
+              {
+                "bytes": 1048576,
+                "name": "addresses.bin",
+                "sha256": "d0c13f66046c5661183baf631320e73908d7b9ccd27734c6bda0e2cf377bee85"
+              },
+              {
+                "bytes": 1048576,
+                "name": "values.bin",
+                "sha256": "ebc99ead180cec043ba445a7075b2ec9c934c9c9e967985e2b9f6070a36fe15f"
+              }
+            ],
+            "finished_us": 1796049582142294,
+            "identity": {
+              "creation_time": 134405231686204278,
+              "pid": 32384,
+              "pointer_width": 8
+            },
+            "modules": [
+              {
+                "base": 140700996665344,
+                "name": "cer-test-target.exe",
+                "size": 229376
+              },
+              {
+                "base": 140721555177472,
+                "name": "ntdll.dll",
+                "size": 2195456
+              },
+              {
+                "base": 140721518608384,
+                "name": "KERNEL32.DLL",
+                "size": 802816
+              },
+              {
+                "base": 140721506484224,
+                "name": "KERNELBASE.dll",
+                "size": 4009984
+              },
+              {
+                "base": 140721511923712,
+                "name": "ucrtbase.dll",
+                "size": 1118208
+              },
+              {
+                "base": 140721235755008,
+                "name": "VCRUNTIME140.dll",
+                "size": 122880
+              }
+            ],
+            "options": {
+              "alignment": 4096,
+              "chunk_size": 1048576,
+              "end": "0x0000018523D89040",
+              "executable": null,
+              "kind": null,
+              "memory_budget": 268435456,
+              "module": null,
+              "snapshot_root": "D:\\UserTemp\\llzz\\cer-scans",
+              "start": "0x0000018513D89040",
+              "workers": 4,
+              "writable": null
+            },
+            "peak_file_bytes": 4194304,
+            "pointers": 65536,
+            "readable_bytes": 268435456,
+            "regions": [
+              {
+                "base": 1671075237952,
+                "copy_on_write": false,
+                "executable": false,
+                "kind": "Private",
+                "readable": true,
+                "size": 268435456,
+                "writable": true
+              }
+            ],
+            "requested_bytes": 268435456,
+            "source": {
+              "kind": "live"
+            },
+            "started_us": 1796049581900251,
+            "version": 1
+          },
+          "elapsed_seconds": 0.4491565,
+          "final_disk_bytes": 2099018,
+          "initial_disk_bytes": 0,
+          "operation": "pointer-map",
+          "peak_working_set": 15507456,
+          "requested_read_bytes": 268435456,
+          "sampled_peak_disk_bytes": 2099018,
+          "transferred_read_bytes": 268435456
+        },
+        {
+          "cpu_seconds": 0.0,
+          "data": {
+            "elapsed_seconds": 0.0537479,
+            "file_bytes": 802816,
+            "matched": 4096,
+            "mismatched": 0,
+            "peak_file_bytes": 4448256,
+            "records": 4096,
+            "search_complete": true,
+            "source_complete": true,
+            "truncated": false,
+            "truncation_reason": null,
+            "unconfirmed": 0,
+            "visited": 4096
+          },
+          "elapsed_seconds": 0.2158368,
+          "final_disk_bytes": 2903231,
+          "initial_disk_bytes": 2099018,
+          "operation": "pointer-scan",
+          "peak_working_set": 15507456,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 4269898,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.03125,
+          "data": {
+            "elapsed_seconds": 0.0779021,
+            "file_bytes": 802816,
+            "matched": 4096,
+            "mismatched": 0,
+            "peak_file_bytes": 4448256,
+            "records": 4096,
+            "search_complete": true,
+            "source_complete": true,
+            "truncated": false,
+            "truncation_reason": null,
+            "unconfirmed": 0,
+            "visited": 4096
+          },
+          "elapsed_seconds": 0.265426,
+          "final_disk_bytes": 3707445,
+          "initial_disk_bytes": 2903231,
+          "operation": "pointer-rescan",
+          "peak_working_set": 15507456,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 5074111,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.0,
+          "data": {
+            "physical_read_bytes": 40000,
+            "records": 10000
+          },
+          "elapsed_seconds": 0.0179109,
+          "final_disk_bytes": 3707445,
+          "initial_disk_bytes": 3707445,
+          "operation": "ct-batch-read",
+          "peak_working_set": 52809728,
+          "requested_read_bytes": 40000,
+          "sampled_peak_disk_bytes": 3707445,
+          "transferred_read_bytes": 40000
+        },
+        {
+          "cpu_seconds": 4.859375,
+          "data": {
+            "physical_write_bytes": 40000,
+            "records": 10000
+          },
+          "elapsed_seconds": 8.7830005,
+          "final_disk_bytes": 3707445,
+          "initial_disk_bytes": 3707445,
+          "operation": "ct-batch-write",
+          "peak_working_set": 53456896,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 3707445,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.015625,
+          "data": {
+            "calls": 100000,
+            "lua_version": "5.3",
+            "physical_read_bytes": 400000
+          },
+          "elapsed_seconds": 0.081015,
+          "final_disk_bytes": 3707445,
+          "initial_disk_bytes": 3707445,
+          "operation": "lua-api",
+          "peak_working_set": 53456896,
+          "requested_read_bytes": 400000,
+          "sampled_peak_disk_bytes": 3707445,
+          "transferred_read_bytes": 400000
+        }
+      ],
+      "workers": 4,
+      "repeat": 3
+    },
+    {
+      "expected_paths": 16384,
+      "pointer_alignment": 4096,
+      "pointer_seed_stride": 65536,
+      "scenario": "phase3",
+      "seed": "5eedcafef00d1234",
+      "size_mib": 1024,
+      "stages": [
+        {
+          "cpu_seconds": 0.734375,
+          "data": {
+            "complete": true,
+            "elapsed_seconds": 0.934535,
+            "matches": 16395,
+            "peak_snapshot_bytes": 196740,
+            "scanned_bytes": 1073741824,
+            "snapshot_bytes": 196740,
+            "unreadable_bytes": 0,
+            "worker_timings": {
+              "match_seconds": 1.4696111,
+              "read_seconds": 2.081792299999997,
+              "snapshot_seconds": 0.08875079999999996
+            }
+          },
+          "elapsed_seconds": 0.9399258,
+          "final_disk_bytes": 196740,
+          "initial_disk_bytes": 0,
+          "operation": "greater-than",
+          "peak_working_set": 10072064,
+          "requested_read_bytes": 1073744893,
+          "sampled_peak_disk_bytes": 196740,
+          "transferred_read_bytes": 1073744893
+        },
+        {
+          "cpu_seconds": 0.078125,
+          "data": {
+            "pages": 1000,
+            "physical_read_bytes": 0,
+            "records": 16395
+          },
+          "elapsed_seconds": 0.4297706,
+          "final_disk_bytes": 196740,
+          "initial_disk_bytes": 196740,
+          "operation": "sparse-pages",
+          "peak_working_set": 10072064,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 196740,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.0625,
+          "data": {
+            "pages": 1000,
+            "physical_read_bytes": 0,
+            "records": 268435456
+          },
+          "elapsed_seconds": 3.126181,
+          "final_disk_bytes": 1207962621,
+          "initial_disk_bytes": 1207962621,
+          "operation": "dense-pages",
+          "peak_working_set": 10186752,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 1207962621,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.265625,
+          "data": {
+            "complete": true,
+            "elapsed_seconds": 2.2972631,
+            "matches": 16384,
+            "peak_snapshot_bytes": 393216,
+            "scanned_bytes": 1073741824,
+            "snapshot_bytes": 196608,
+            "unreadable_bytes": 0,
+            "worker_timings": {
+              "match_seconds": 0.4040464,
+              "read_seconds": 8.008892799999993,
+              "snapshot_seconds": 0.5029341999999999
+            }
+          },
+          "elapsed_seconds": 2.3297223000000002,
+          "final_disk_bytes": 196608,
+          "initial_disk_bytes": 196608,
+          "operation": "increased-by",
+          "peak_working_set": 11563008,
+          "requested_read_bytes": 1073744893,
+          "sampled_peak_disk_bytes": 343296,
+          "transferred_read_bytes": 1073744893
+        },
+        {
+          "cpu_seconds": 4.921875,
+          "data": {
+            "complete": true,
+            "elapsed_seconds": 5.0748475,
+            "matches": 16470,
+            "peak_snapshot_bytes": 197640,
+            "scanned_bytes": 1073741824,
+            "snapshot_bytes": 197640,
+            "unreadable_bytes": 0,
+            "worker_timings": {
+              "match_seconds": 15.5028012,
+              "read_seconds": 4.576835799999998,
+              "snapshot_seconds": 0.06301529999999993
+            }
+          },
+          "elapsed_seconds": 5.0751067,
+          "final_disk_bytes": 197640,
+          "initial_disk_bytes": 0,
+          "operation": "rounded",
+          "peak_working_set": 11563008,
+          "requested_read_bytes": 1073744893,
+          "sampled_peak_disk_bytes": 197640,
+          "transferred_read_bytes": 1073744893
+        },
+        {
+          "cpu_seconds": 0.546875,
+          "data": {
+            "alignment": 4096,
+            "complete": true,
+            "file_bytes": 8388608,
+            "files": [
+              {
+                "bytes": 4194304,
+                "name": "addresses.bin",
+                "sha256": "34892eb74569a81562b46df00c4330bf6e8e3e6f1e79757ea94c3f62e3681079"
+              },
+              {
+                "bytes": 4194304,
+                "name": "values.bin",
+                "sha256": "3954f84748098c04b7093f5ddd5e825e16d209fb7693df517235df55ef3320a9"
+              }
+            ],
+            "finished_us": 1796049922724297,
+            "identity": {
+              "creation_time": 134405231919133534,
+              "pid": 55904,
+              "pointer_width": 8
+            },
+            "modules": [
+              {
+                "base": 140700996665344,
+                "name": "cer-test-target.exe",
+                "size": 229376
+              },
+              {
+                "base": 140721555177472,
+                "name": "ntdll.dll",
+                "size": 2195456
+              },
+              {
+                "base": 140721518608384,
+                "name": "KERNEL32.DLL",
+                "size": 802816
+              },
+              {
+                "base": 140721506484224,
+                "name": "KERNELBASE.dll",
+                "size": 4009984
+              },
+              {
+                "base": 140721511923712,
+                "name": "ucrtbase.dll",
+                "size": 1118208
+              },
+              {
+                "base": 140721235755008,
+                "name": "VCRUNTIME140.dll",
+                "size": 122880
+              }
+            ],
+            "options": {
+              "alignment": 4096,
+              "chunk_size": 1048576,
+              "end": "0x00000179CFB45040",
+              "executable": null,
+              "kind": null,
+              "memory_budget": 268435456,
+              "module": null,
+              "snapshot_root": "D:\\UserTemp\\llzz\\cer-scans",
+              "start": "0x000001798FB45040",
+              "workers": 4,
+              "writable": null
+            },
+            "peak_file_bytes": 16777216,
+            "pointers": 262144,
+            "readable_bytes": 1073741824,
+            "regions": [
+              {
+                "base": 1621613629504,
+                "copy_on_write": false,
+                "executable": false,
+                "kind": "Private",
+                "readable": true,
+                "size": 1073741824,
+                "writable": true
+              }
+            ],
+            "requested_bytes": 1073741824,
+            "source": {
+              "kind": "live"
+            },
+            "started_us": 1796049912714554,
+            "version": 1
+          },
+          "elapsed_seconds": 10.4531112,
+          "final_disk_bytes": 8390479,
+          "initial_disk_bytes": 0,
+          "operation": "pointer-map",
+          "peak_working_set": 11563008,
+          "requested_read_bytes": 1073741824,
+          "sampled_peak_disk_bytes": 11313152,
+          "transferred_read_bytes": 1073741824
+        },
+        {
+          "cpu_seconds": 0.015625,
+          "data": {
+            "elapsed_seconds": 0.2843296,
+            "file_bytes": 3211264,
+            "matched": 16384,
+            "mismatched": 0,
+            "peak_file_bytes": 17793024,
+            "records": 16384,
+            "search_complete": true,
+            "source_complete": true,
+            "truncated": false,
+            "truncation_reason": null,
+            "unconfirmed": 0,
+            "visited": 16384
+          },
+          "elapsed_seconds": 0.5490746,
+          "final_disk_bytes": 11603147,
+          "initial_disk_bytes": 8390479,
+          "operation": "pointer-scan",
+          "peak_working_set": 11563008,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 19797991,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.09375,
+          "data": {
+            "elapsed_seconds": 0.294971,
+            "file_bytes": 3211264,
+            "matched": 16384,
+            "mismatched": 0,
+            "peak_file_bytes": 17793024,
+            "records": 16384,
+            "search_complete": true,
+            "source_complete": true,
+            "truncated": false,
+            "truncation_reason": null,
+            "unconfirmed": 0,
+            "visited": 16384
+          },
+          "elapsed_seconds": 0.656417,
+          "final_disk_bytes": 14815815,
+          "initial_disk_bytes": 11603147,
+          "operation": "pointer-rescan",
+          "peak_working_set": 11563008,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 22370207,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.0,
+          "data": {
+            "physical_read_bytes": 40000,
+            "records": 10000
+          },
+          "elapsed_seconds": 0.021137,
+          "final_disk_bytes": 14815815,
+          "initial_disk_bytes": 14815815,
+          "operation": "ct-batch-read",
+          "peak_working_set": 49590272,
+          "requested_read_bytes": 40000,
+          "sampled_peak_disk_bytes": 14815815,
+          "transferred_read_bytes": 40000
+        },
+        {
+          "cpu_seconds": 17.015625,
+          "data": {
+            "physical_write_bytes": 40000,
+            "records": 10000
+          },
+          "elapsed_seconds": 44.5944383,
+          "final_disk_bytes": 14815815,
+          "initial_disk_bytes": 14815815,
+          "operation": "ct-batch-write",
+          "peak_working_set": 49668096,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 14815815,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.0,
+          "data": {
+            "calls": 100000,
+            "lua_version": "5.3",
+            "physical_read_bytes": 400000
+          },
+          "elapsed_seconds": 0.0738541,
+          "final_disk_bytes": 14815815,
+          "initial_disk_bytes": 14815815,
+          "operation": "lua-api",
+          "peak_working_set": 49668096,
+          "requested_read_bytes": 400000,
+          "sampled_peak_disk_bytes": 14815815,
+          "transferred_read_bytes": 400000
+        }
+      ],
+      "workers": 4,
+      "repeat": 1
+    },
+    {
+      "expected_paths": 16384,
+      "pointer_alignment": 4096,
+      "pointer_seed_stride": 65536,
+      "scenario": "phase3",
+      "seed": "5eedcafef00d1234",
+      "size_mib": 1024,
+      "stages": [
+        {
+          "cpu_seconds": 0.25,
+          "data": {
+            "complete": true,
+            "elapsed_seconds": 2.7016394,
+            "matches": 16395,
+            "peak_snapshot_bytes": 196740,
+            "scanned_bytes": 1073741824,
+            "snapshot_bytes": 196740,
+            "unreadable_bytes": 0,
+            "worker_timings": {
+              "match_seconds": 1.305004800000002,
+              "read_seconds": 9.265001000000003,
+              "snapshot_seconds": 0.0789846
+            }
+          },
+          "elapsed_seconds": 2.7064584,
+          "final_disk_bytes": 196740,
+          "initial_disk_bytes": 0,
+          "operation": "greater-than",
+          "peak_working_set": 10653696,
+          "requested_read_bytes": 1073744893,
+          "sampled_peak_disk_bytes": 196740,
+          "transferred_read_bytes": 1073744893
+        },
+        {
+          "cpu_seconds": 0.078125,
+          "data": {
+            "pages": 1000,
+            "physical_read_bytes": 0,
+            "records": 16395
+          },
+          "elapsed_seconds": 0.5693839,
+          "final_disk_bytes": 196740,
+          "initial_disk_bytes": 196740,
+          "operation": "sparse-pages",
+          "peak_working_set": 10653696,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 196740,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.140625,
+          "data": {
+            "pages": 1000,
+            "physical_read_bytes": 0,
+            "records": 268435456
+          },
+          "elapsed_seconds": 11.2422334,
+          "final_disk_bytes": 1207962621,
+          "initial_disk_bytes": 1207962621,
+          "operation": "dense-pages",
+          "peak_working_set": 10838016,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 1207962621,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.140625,
+          "data": {
+            "complete": true,
+            "elapsed_seconds": 3.9119878999999997,
+            "matches": 16384,
+            "peak_snapshot_bytes": 393216,
+            "scanned_bytes": 1073741824,
+            "snapshot_bytes": 196608,
+            "unreadable_bytes": 0,
+            "worker_timings": {
+              "match_seconds": 0.3924688000000005,
+              "read_seconds": 14.77770879999999,
+              "snapshot_seconds": 0.4623482
+            }
+          },
+          "elapsed_seconds": 3.9434658000000002,
+          "final_disk_bytes": 196608,
+          "initial_disk_bytes": 196608,
+          "operation": "increased-by",
+          "peak_working_set": 12136448,
+          "requested_read_bytes": 1073744893,
+          "sampled_peak_disk_bytes": 196608,
+          "transferred_read_bytes": 1073744893
+        },
+        {
+          "cpu_seconds": 3.703125,
+          "data": {
+            "complete": true,
+            "elapsed_seconds": 4.9780813,
+            "matches": 16470,
+            "peak_snapshot_bytes": 197640,
+            "scanned_bytes": 1073741824,
+            "snapshot_bytes": 197640,
+            "unreadable_bytes": 0,
+            "worker_timings": {
+              "match_seconds": 14.52736300000001,
+              "read_seconds": 5.1761457000000055,
+              "snapshot_seconds": 0.05729470000000001
+            }
+          },
+          "elapsed_seconds": 4.9791352,
+          "final_disk_bytes": 197640,
+          "initial_disk_bytes": 0,
+          "operation": "rounded",
+          "peak_working_set": 12136448,
+          "requested_read_bytes": 1073744893,
+          "sampled_peak_disk_bytes": 197640,
+          "transferred_read_bytes": 1073744893
+        },
+        {
+          "cpu_seconds": 0.5,
+          "data": {
+            "alignment": 4096,
+            "complete": true,
+            "file_bytes": 8388608,
+            "files": [
+              {
+                "bytes": 4194304,
+                "name": "addresses.bin",
+                "sha256": "263a08586b8fbc52b7aa0fce7f8c8842eb766815a9f8110d39b032185c411e45"
+              },
+              {
+                "bytes": 4194304,
+                "name": "values.bin",
+                "sha256": "29805b0cf14abfca83c6ee72a78cdf71e0c4e7f184b37a4399541d0039f25b25"
+              }
+            ],
+            "finished_us": 1796050297183131,
+            "identity": {
+              "creation_time": 134405235695671546,
+              "pid": 57068,
+              "pointer_width": 8
+            },
+            "modules": [
+              {
+                "base": 140700996665344,
+                "name": "cer-test-target.exe",
+                "size": 229376
+              },
+              {
+                "base": 140721555177472,
+                "name": "ntdll.dll",
+                "size": 2195456
+              },
+              {
+                "base": 140721518608384,
+                "name": "KERNEL32.DLL",
+                "size": 802816
+              },
+              {
+                "base": 140721506484224,
+                "name": "KERNELBASE.dll",
+                "size": 4009984
+              },
+              {
+                "base": 140721511923712,
+                "name": "ucrtbase.dll",
+                "size": 1118208
+              },
+              {
+                "base": 140721235755008,
+                "name": "VCRUNTIME140.dll",
+                "size": 122880
+              }
+            ],
+            "options": {
+              "alignment": 4096,
+              "chunk_size": 1048576,
+              "end": "0x000001F5622E0040",
+              "executable": null,
+              "kind": null,
+              "memory_budget": 268435456,
+              "module": null,
+              "snapshot_root": "D:\\UserTemp\\llzz\\cer-scans",
+              "start": "0x000001F5222E0040",
+              "workers": 4,
+              "writable": null
+            },
+            "peak_file_bytes": 16777216,
+            "pointers": 262144,
+            "readable_bytes": 1073741824,
+            "regions": [
+              {
+                "base": 2152352055360,
+                "copy_on_write": false,
+                "executable": false,
+                "kind": "Private",
+                "readable": true,
+                "size": 1073741824,
+                "writable": true
+              }
+            ],
+            "requested_bytes": 1073741824,
+            "source": {
+              "kind": "live"
+            },
+            "started_us": 1796050292140580,
+            "version": 1
+          },
+          "elapsed_seconds": 5.3702008,
+          "final_disk_bytes": 8390479,
+          "initial_disk_bytes": 0,
+          "operation": "pointer-map",
+          "peak_working_set": 12136448,
+          "requested_read_bytes": 1073741824,
+          "sampled_peak_disk_bytes": 12574720,
+          "transferred_read_bytes": 1073741824
+        },
+        {
+          "cpu_seconds": 0.046875,
+          "data": {
+            "elapsed_seconds": 0.2092264,
+            "file_bytes": 3211264,
+            "matched": 16384,
+            "mismatched": 0,
+            "peak_file_bytes": 17793024,
+            "records": 16384,
+            "search_complete": true,
+            "source_complete": true,
+            "truncated": false,
+            "truncation_reason": null,
+            "unconfirmed": 0,
+            "visited": 16384
+          },
+          "elapsed_seconds": 0.5010655,
+          "final_disk_bytes": 11603147,
+          "initial_disk_bytes": 8390479,
+          "operation": "pointer-scan",
+          "peak_working_set": 12136448,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 19506115,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.03125,
+          "data": {
+            "elapsed_seconds": 0.2724852,
+            "file_bytes": 3211264,
+            "matched": 16384,
+            "mismatched": 0,
+            "peak_file_bytes": 17793024,
+            "records": 16384,
+            "search_complete": true,
+            "source_complete": true,
+            "truncated": false,
+            "truncation_reason": null,
+            "unconfirmed": 0,
+            "visited": 16384
+          },
+          "elapsed_seconds": 0.6757554,
+          "final_disk_bytes": 14815816,
+          "initial_disk_bytes": 11603147,
+          "operation": "pointer-rescan",
+          "peak_working_set": 12136448,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 22321515,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.0,
+          "data": {
+            "physical_read_bytes": 40000,
+            "records": 10000
+          },
+          "elapsed_seconds": 0.0253153,
+          "final_disk_bytes": 14815816,
+          "initial_disk_bytes": 14815816,
+          "operation": "ct-batch-read",
+          "peak_working_set": 49758208,
+          "requested_read_bytes": 40000,
+          "sampled_peak_disk_bytes": 14815816,
+          "transferred_read_bytes": 40000
+        },
+        {
+          "cpu_seconds": 33.203125,
+          "data": {
+            "physical_write_bytes": 40000,
+            "records": 10000
+          },
+          "elapsed_seconds": 91.1888696,
+          "final_disk_bytes": 14815816,
+          "initial_disk_bytes": 14815816,
+          "operation": "ct-batch-write",
+          "peak_working_set": 49766400,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 14815816,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.0,
+          "data": {
+            "calls": 100000,
+            "lua_version": "5.3",
+            "physical_read_bytes": 400000
+          },
+          "elapsed_seconds": 0.0804027,
+          "final_disk_bytes": 14815816,
+          "initial_disk_bytes": 14815816,
+          "operation": "lua-api",
+          "peak_working_set": 49766400,
+          "requested_read_bytes": 400000,
+          "sampled_peak_disk_bytes": 14815816,
+          "transferred_read_bytes": 400000
+        }
+      ],
+      "workers": 4,
+      "repeat": 2
+    },
+    {
+      "expected_paths": 16384,
+      "pointer_alignment": 4096,
+      "pointer_seed_stride": 65536,
+      "scenario": "phase3",
+      "seed": "5eedcafef00d1234",
+      "size_mib": 1024,
+      "stages": [
+        {
+          "cpu_seconds": 0.375,
+          "data": {
+            "complete": true,
+            "elapsed_seconds": 1.6629448999999998,
+            "matches": 16395,
+            "peak_snapshot_bytes": 196740,
+            "scanned_bytes": 1073741824,
+            "snapshot_bytes": 196740,
+            "unreadable_bytes": 0,
+            "worker_timings": {
+              "match_seconds": 1.2278079999999998,
+              "read_seconds": 5.2489608,
+              "snapshot_seconds": 0.07677139999999984
+            }
+          },
+          "elapsed_seconds": 1.6680234999999999,
+          "final_disk_bytes": 196740,
+          "initial_disk_bytes": 0,
+          "operation": "greater-than",
+          "peak_working_set": 10723328,
+          "requested_read_bytes": 1073744893,
+          "sampled_peak_disk_bytes": 196740,
+          "transferred_read_bytes": 1073744893
+        },
+        {
+          "cpu_seconds": 0.046875,
+          "data": {
+            "pages": 1000,
+            "physical_read_bytes": 0,
+            "records": 16395
+          },
+          "elapsed_seconds": 0.336262,
+          "final_disk_bytes": 196740,
+          "initial_disk_bytes": 196740,
+          "operation": "sparse-pages",
+          "peak_working_set": 10723328,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 196740,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.015625,
+          "data": {
+            "pages": 1000,
+            "physical_read_bytes": 0,
+            "records": 268435456
+          },
+          "elapsed_seconds": 3.5360233,
+          "final_disk_bytes": 1207962621,
+          "initial_disk_bytes": 1207962621,
+          "operation": "dense-pages",
+          "peak_working_set": 10829824,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 1207962621,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.234375,
+          "data": {
+            "complete": true,
+            "elapsed_seconds": 1.3322387,
+            "matches": 16384,
+            "peak_snapshot_bytes": 393216,
+            "scanned_bytes": 1073741824,
+            "snapshot_bytes": 196608,
+            "unreadable_bytes": 0,
+            "worker_timings": {
+              "match_seconds": 0.3438221999999996,
+              "read_seconds": 4.5735153,
+              "snapshot_seconds": 0.4030748999999998
+            }
+          },
+          "elapsed_seconds": 1.3360859,
+          "final_disk_bytes": 196608,
+          "initial_disk_bytes": 196608,
+          "operation": "increased-by",
+          "peak_working_set": 15810560,
+          "requested_read_bytes": 1073744893,
+          "sampled_peak_disk_bytes": 196608,
+          "transferred_read_bytes": 1073744893
+        },
+        {
+          "cpu_seconds": 3.5625,
+          "data": {
+            "complete": true,
+            "elapsed_seconds": 4.6500209,
+            "matches": 16470,
+            "peak_snapshot_bytes": 197640,
+            "scanned_bytes": 1073741824,
+            "snapshot_bytes": 197640,
+            "unreadable_bytes": 0,
+            "worker_timings": {
+              "match_seconds": 14.364878599999992,
+              "read_seconds": 3.9414583000000007,
+              "snapshot_seconds": 0.10723900000000001
+            }
+          },
+          "elapsed_seconds": 4.6500597,
+          "final_disk_bytes": 197640,
+          "initial_disk_bytes": 0,
+          "operation": "rounded",
+          "peak_working_set": 15810560,
+          "requested_read_bytes": 1073744893,
+          "sampled_peak_disk_bytes": 197640,
+          "transferred_read_bytes": 1073744893
+        },
+        {
+          "cpu_seconds": 0.59375,
+          "data": {
+            "alignment": 4096,
+            "complete": true,
+            "file_bytes": 8388608,
+            "files": [
+              {
+                "bytes": 4194304,
+                "name": "addresses.bin",
+                "sha256": "b8e53abc8b6cde10b65a74040f0b968ad4877470a053f6cb90d4139d4f317505"
+              },
+              {
+                "bytes": 4194304,
+                "name": "values.bin",
+                "sha256": "b9a21614c1b8b2f234d487153c368c1f275ff6bbf7f3fb6f3f471af1a72274b1"
+              }
+            ],
+            "finished_us": 1796050760156215,
+            "identity": {
+              "creation_time": 134405239904741102,
+              "pid": 50168,
+              "pointer_width": 8
+            },
+            "modules": [
+              {
+                "base": 140700996665344,
+                "name": "cer-test-target.exe",
+                "size": 229376
+              },
+              {
+                "base": 140721555177472,
+                "name": "ntdll.dll",
+                "size": 2195456
+              },
+              {
+                "base": 140721518608384,
+                "name": "KERNEL32.DLL",
+                "size": 802816
+              },
+              {
+                "base": 140721506484224,
+                "name": "KERNELBASE.dll",
+                "size": 4009984
+              },
+              {
+                "base": 140721511923712,
+                "name": "ucrtbase.dll",
+                "size": 1118208
+              },
+              {
+                "base": 140721235755008,
+                "name": "VCRUNTIME140.dll",
+                "size": 122880
+              }
+            ],
+            "options": {
+              "alignment": 4096,
+              "chunk_size": 1048576,
+              "end": "0x0000020B4000E040",
+              "executable": null,
+              "kind": null,
+              "memory_budget": 268435456,
+              "module": null,
+              "snapshot_root": "D:\\UserTemp\\llzz\\cer-scans",
+              "start": "0x0000020B0000E040",
+              "workers": 4,
+              "writable": null
+            },
+            "peak_file_bytes": 16777216,
+            "pointers": 262144,
+            "readable_bytes": 1073741824,
+            "regions": [
+              {
+                "base": 2246267953216,
+                "copy_on_write": false,
+                "executable": false,
+                "kind": "Private",
+                "readable": true,
+                "size": 1073741824,
+                "writable": true
+              }
+            ],
+            "requested_bytes": 1073741824,
+            "source": {
+              "kind": "live"
+            },
+            "started_us": 1796050755236638,
+            "version": 1
+          },
+          "elapsed_seconds": 5.3045099,
+          "final_disk_bytes": 8390479,
+          "initial_disk_bytes": 0,
+          "operation": "pointer-map",
+          "peak_working_set": 15810560,
+          "requested_read_bytes": 1073741824,
+          "sampled_peak_disk_bytes": 12140544,
+          "transferred_read_bytes": 1073741824
+        },
+        {
+          "cpu_seconds": 0.046875,
+          "data": {
+            "elapsed_seconds": 0.2082993,
+            "file_bytes": 3211264,
+            "matched": 16384,
+            "mismatched": 0,
+            "peak_file_bytes": 17793024,
+            "records": 16384,
+            "search_complete": true,
+            "source_complete": true,
+            "truncated": false,
+            "truncation_reason": null,
+            "unconfirmed": 0,
+            "visited": 16384
+          },
+          "elapsed_seconds": 0.4391502,
+          "final_disk_bytes": 11603147,
+          "initial_disk_bytes": 8390479,
+          "operation": "pointer-scan",
+          "peak_working_set": 15810560,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 19562907,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.140625,
+          "data": {
+            "elapsed_seconds": 0.2836468,
+            "file_bytes": 3211264,
+            "matched": 16384,
+            "mismatched": 0,
+            "peak_file_bytes": 17793024,
+            "records": 16384,
+            "search_complete": true,
+            "source_complete": true,
+            "truncated": false,
+            "truncation_reason": null,
+            "unconfirmed": 0,
+            "visited": 16384
+          },
+          "elapsed_seconds": 0.5870921,
+          "final_disk_bytes": 14815816,
+          "initial_disk_bytes": 11603147,
+          "operation": "pointer-rescan",
+          "peak_working_set": 15810560,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 22897167,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.0,
+          "data": {
+            "physical_read_bytes": 40000,
+            "records": 10000
+          },
+          "elapsed_seconds": 0.0309643,
+          "final_disk_bytes": 14815816,
+          "initial_disk_bytes": 14815816,
+          "operation": "ct-batch-read",
+          "peak_working_set": 53366784,
+          "requested_read_bytes": 40000,
+          "sampled_peak_disk_bytes": 14815816,
+          "transferred_read_bytes": 40000
+        },
+        {
+          "cpu_seconds": 30.546875,
+          "data": {
+            "physical_write_bytes": 40000,
+            "records": 10000
+          },
+          "elapsed_seconds": 78.1467442,
+          "final_disk_bytes": 14815816,
+          "initial_disk_bytes": 14815816,
+          "operation": "ct-batch-write",
+          "peak_working_set": 54153216,
+          "requested_read_bytes": 0,
+          "sampled_peak_disk_bytes": 14815816,
+          "transferred_read_bytes": 0
+        },
+        {
+          "cpu_seconds": 0.015625,
+          "data": {
+            "calls": 100000,
+            "lua_version": "5.3",
+            "physical_read_bytes": 400000
+          },
+          "elapsed_seconds": 0.0846044,
+          "final_disk_bytes": 14815816,
+          "initial_disk_bytes": 14815816,
+          "operation": "lua-api",
+          "peak_working_set": 54153216,
+          "requested_read_bytes": 400000,
+          "sampled_peak_disk_bytes": 14815816,
+          "transferred_read_bytes": 400000
+        }
+      ],
+      "workers": 4,
+      "repeat": 3
+    }
+  ],
+  "notes": "Release; fixed seed; fresh process per repetition. Setup excluded from stage times. Peak working set is the process lifetime peak. Sparse pages include at least one seeded result per 64 KiB. Pointer map scans every source byte with 4096-byte slot alignment and one known path per 64 KiB; result depth is one to bound output size. API calls use 100000 reads; CT batches use 10000 records. Disk fields in pointer metadata are logical bytes and a conservative staging upper bound."
+}

@@ -1,11 +1,15 @@
 # cheat-engine-in-rust
 
 A Windows user-mode process memory engine written in Rust. Phase 1 provides a
-64-bit CLI, memory scanning and writing, Cheat Table data support, Lua 5.3, and
+64-bit CLI, memory scanning and writing, Cheat Table data support, Lua 5.3/5.4, and
 C++17 scripts that run either in the tool or in an isolated host process.
 Phase 2 adds persistent exact-result pools, candidate windows and complete memory
 ranges, each with fixed or rediscovered multi-frame sampling. CLI, Lua and C++ V2
 share the collector; offline Rust/Python readers verify, export and compare data.
+Phase 3 adds threshold/delta scans, explicit CE float rounding, raw result pages,
+V2 snapshots with V1 reading, persistent pointer maps and cross-session rescans,
+CT hierarchy/batch editing, and native ABI V3. One distribution includes vendored
+Lua 5.3.6 and 5.4.9, selected once at startup; the default remains 5.3.
 
 ## Build and verify
 
@@ -23,6 +27,11 @@ cargo test --locked --workspace
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo build --locked --workspace --release
+# Build both backends into separate directories and assemble target/dist/cer.
+.\scripts\package.ps1
+python scripts/verify_package.py
+# Test the alternative backend. Do not combine lua53 and lua54 / --all-features.
+cargo test --locked --workspace --no-default-features --features ce-cli/lua54,ce-lua/lua54
 ```
 
 The x86 fixture must be built before integration tests. `CER_X86_TARGET` can
@@ -30,6 +39,14 @@ override its path. Release artifacts are `target/release/cer.exe`,
 `cer-script-host.exe`, and `cer-test-target.exe`; keep the script host next to
 `cer.exe`. Running an existing C++ DLL uses no compiler, but the CLI's `cpp`
 command compiles source and therefore requires the Build Tools.
+
+The dual-runtime package includes `cer.exe` (5.3), `cer-lua54.exe` (5.4), the C++
+host, SDK, examples and documentation. `cer --lua-version 5.4 --pid <PID>` chooses
+5.4 before attaching. `cer --json runtime` reports the active backend. Keep both
+executables together; a missing or mismatched companion is an explicit error.
+See [phase 3 usage and contracts](docs/phase3.md) for the complete workflows.
+Measured release comparisons and resource costs are recorded in the
+[phase 3 performance report](docs/phase3-performance.md).
 
 ## Try the full workflow
 

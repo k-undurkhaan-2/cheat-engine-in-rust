@@ -16,7 +16,7 @@ preservation. Invalid XML and duplicate IDs fail import. Unsupported types,
 nonliteral offsets, and native assembly scripts are listed with an unsupported
 reason; supported operations must not execute these entries. Grouping is
 structural: CE GUI options, hotkeys, dropdown UI, custom types, compressed tables,
-trainers, forms, embedded files, and recursive activation options are not
+trainers, forms, and embedded files are not
 implemented. XML DTD/entity declarations are rejected.
 
 Import does not execute Lua or restore activation/freezing. `table run-lua`
@@ -29,9 +29,10 @@ text raises an unsupported-operation error. Reassigning the current `Active`
 state does not execute a section again. C++ scripts are executed through `cpp`, not a CE-specific
 CT extension.
 
-## Lua 5.3 subset
+## Lua 5.3 / 5.4 subset
 
-The runtime uses vendored Lua 5.3. It is a trusted scripting environment, not a
+The distribution includes vendored Lua 5.3.6 and 5.4.9, defaulting to 5.3. Select
+one with `--lua-version` when starting a session. It is a trusted scripting environment, not a
 security sandbox. Ordinary Lua variables, functions, tables, and coroutines work;
 globals persist between successful script calls in one session. Cancellation
 hooks apply to coroutines as well as the main Lua thread. A native/blocking Lua
@@ -56,6 +57,10 @@ library call cannot necessarily be interrupted until it returns.
 | `createTimer(delay, callback)` | One-shot timer; callback receives the timer. Extra CE argument forwarding is outside the subset. |
 | `sleep`, `getTickCount`, `print` | Cooperative sleep, Windows uptime in milliseconds, and captured script logs. |
 | `cer.snapshot.capture(options)` | Shared three-mode/two-policy collector. Accepts a Lua data table or request JSON; returns output location, frame counts and completeness statistics. |
+| `createMemScan`, `createFoundList` | Parameterized CE subset, asynchronous scans and generation-pinned, zero-indexed result lists. See [phase 3](phase3.md). |
+| `cer.scan.aob(options)` | Range/module/protection filtered paginated AOB results, with explicit completeness and statistics. |
+| `cer.pointer.*` | Persistent map/scan/rescan/info/verify/results/export/add_to_table using shared core request models. |
+| `cer.table.*` | Hierarchy editing, traversal, export and fixed-ID batch read/write/activation. |
 
 Type constants are `vtByte`, `vtWord`, `vtDword`, `vtQword`, `vtSingle`,
 `vtDouble`, `vtString`, and `vtByteArray`. GUI, debugger, allocation/injection,
@@ -101,3 +106,11 @@ receive target width and use the same capture implementation. The isolated host
 also receives a startup copy of CT definitions, without enabling entries or
 running scripts. Lua and C++ capture definitions are documented in
 [snapshot usage](snapshots.md). No offline script runtime is included.
+
+V3 appends JSON control, response handles and caller-buffer raw scan pages to V2.
+`CER_ENTRY_V3` supports extended scans, statistics, pointer operations and CT file
+export in both hosts. V1/V2 layouts and semantics are unchanged; new query modes
+are available through V3 rather than changing legacy numeric mode codes. C++
+uses an independent startup table copy and cannot edit the parent session table.
+Language differences follow the [Lua 5.4 compatibility notes](https://www.lua.org/manual/5.4/manual.html#8).
+There is no syntax retry, bytecode conversion or binary module ABI conversion.
