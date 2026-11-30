@@ -478,7 +478,7 @@ fn check_large_candidate_diff(ty: &str, width: usize, chunk: usize) {
         let mut data = memory.data.lock().unwrap();
         data.fill(1);
         if ty == "utf16" {
-            for pair in data.chunks_exact_mut(2) {
+            for pair in data.as_chunks_mut::<2>().0 {
                 pair[1] = 0;
             }
         }
