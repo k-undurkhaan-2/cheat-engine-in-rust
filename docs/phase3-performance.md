@@ -4,6 +4,8 @@ The initial implementation exposed extra work in the default candidate loop. Com
 
 Latest elapsed-time comparisons above the 10% repeat threshold: **dense/64 MiB, exact-f32/1024 MiB**. Optimized candidate-matching cells above that threshold: **0 of 15**. These observations apply to the workloads and host below; they are not a universal throughput guarantee.
 
+An independent [clean Windows runner comparison](benchmarks/phase3/ci/report.md) repeats the baseline/current full scan matrices and paired follow-ups after compilation finishes. Its adjacent raw files and environment metadata are retained separately from this implementation-host history. Use that report to assess the remaining local elapsed-time flags under a fresh runner's memory conditions.
+
 The additional 1 GiB native-f32 CPU control prompted `9c25059`, which selects native exact matching once per block and directly reuses the existing typed comparator. Its paired follow-up measures CPU 0.6406 s to 0.3906 s (-39.0%), elapsed 2.3742 s to 2.8087 s (+18.3%), and summed matching time 2.6738 s to 1.8413 s. Both the triggering measurements and this follow-up are retained below.
 
 ## Method and limits

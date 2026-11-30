@@ -1,0 +1,1144 @@
+{
+  "schema_version": 1,
+  "label": "baseline",
+  "source_revision": "4cf6246270ce5eccd7f640a8d5cd0abbf2b3ce4e",
+  "checkout_revision": "97e3713e6ed465f40fa405944d288eb3c81cdfde",
+  "checkout_dirty_at_start": false,
+  "executable_sha256": "4B49057D13EAC930BD09CA65C21F836061791F729C39D0BD6058DC966600EF21",
+  "started_at": "2026-11-30T16:57:55.1721247+00:00",
+  "host": "runnervmop6rv",
+  "processor": "AMD64 Family 25 Model 17 Stepping 1, AuthenticAMD",
+  "logical_cpus": 4,
+  "os_version": "Microsoft Windows NT 10.0.26100.0",
+  "workers": 4,
+  "repeats": 3,
+  "notes": "Release executable required. Fresh worker and fixed-seed target per sample; target setup is excluded. OS filesystem caches are not flushed. Worker phase times overlap and are not CPU time. Snapshots are on the current working directory volume.",
+  "results": [
+    {
+      "cpu_seconds": 0.203125,
+      "peak_working_set": 10711040,
+      "private_bytes": 1601536,
+      "scenario": "exact",
+      "size_mib": 64,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.0515712,
+        "matches": 1,
+        "peak_snapshot_bytes": 12,
+        "scanned_bytes": 67108864,
+        "snapshot_bytes": 12,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 0.1910634,
+          "read_seconds": 0.0080206,
+          "snapshot_seconds": 0.0008208000000000004
+        }
+      },
+      "throughput_mib_s": 1241.0027302060066,
+      "workers": 4,
+      "repeat": 1
+    },
+    {
+      "cpu_seconds": 0.1875,
+      "peak_working_set": 10235904,
+      "private_bytes": 1585152,
+      "scenario": "exact",
+      "size_mib": 64,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.0514672,
+        "matches": 1,
+        "peak_snapshot_bytes": 12,
+        "scanned_bytes": 67108864,
+        "snapshot_bytes": 12,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 0.19077629999999993,
+          "read_seconds": 0.0087823,
+          "snapshot_seconds": 0.0007766000000000006
+        }
+      },
+      "throughput_mib_s": 1243.5104299437312,
+      "workers": 4,
+      "repeat": 2
+    },
+    {
+      "cpu_seconds": 0.21875,
+      "peak_working_set": 10248192,
+      "private_bytes": 1560576,
+      "scenario": "exact",
+      "size_mib": 64,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.0545136,
+        "matches": 1,
+        "peak_snapshot_bytes": 12,
+        "scanned_bytes": 67108864,
+        "snapshot_bytes": 12,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 0.1968373,
+          "read_seconds": 0.0100023,
+          "snapshot_seconds": 0.0007853000000000006
+        }
+      },
+      "throughput_mib_s": 1174.0189604062105,
+      "workers": 4,
+      "repeat": 3
+    },
+    {
+      "cpu_seconds": 0.25,
+      "peak_working_set": 10317824,
+      "private_bytes": 1708032,
+      "scenario": "exact-f32",
+      "size_mib": 64,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.074469,
+        "matches": 1024,
+        "peak_snapshot_bytes": 12288,
+        "scanned_bytes": 67108864,
+        "snapshot_bytes": 12288,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 0.2517409999999999,
+          "read_seconds": 0.007858599999999997,
+          "snapshot_seconds": 0.021837699999999995
+        }
+      },
+      "throughput_mib_s": 859.4180128644134,
+      "workers": 4,
+      "repeat": 1
+    },
+    {
+      "cpu_seconds": 0.3125,
+      "peak_working_set": 10321920,
+      "private_bytes": 1728512,
+      "scenario": "exact-f32",
+      "size_mib": 64,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.070134,
+        "matches": 1024,
+        "peak_snapshot_bytes": 12288,
+        "scanned_bytes": 67108864,
+        "snapshot_bytes": 12288,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 0.25526039999999994,
+          "read_seconds": 0.0078836,
+          "snapshot_seconds": 0.0070841
+        }
+      },
+      "throughput_mib_s": 912.5388541934012,
+      "workers": 4,
+      "repeat": 2
+    },
+    {
+      "cpu_seconds": 0.265625,
+      "peak_working_set": 10301440,
+      "private_bytes": 1703936,
+      "scenario": "exact-f32",
+      "size_mib": 64,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.0713602,
+        "matches": 1024,
+        "peak_snapshot_bytes": 12288,
+        "scanned_bytes": 67108864,
+        "snapshot_bytes": 12288,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 0.26080420000000004,
+          "read_seconds": 0.0077900000000000035,
+          "snapshot_seconds": 0.006883899999999999
+        }
+      },
+      "throughput_mib_s": 896.8584729302889,
+      "workers": 4,
+      "repeat": 3
+    },
+    {
+      "cpu_seconds": 0.171875,
+      "peak_working_set": 10280960,
+      "private_bytes": 1699840,
+      "scenario": "unknown",
+      "size_mib": 64,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.0519527,
+        "matches": 16777216,
+        "peak_snapshot_bytes": 75497661,
+        "scanned_bytes": 67108864,
+        "snapshot_bytes": 75497661,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 0.16098680000000004,
+          "read_seconds": 0.008290799999999996,
+          "snapshot_seconds": 0.0265447
+        }
+      },
+      "throughput_mib_s": 1231.8897766622333,
+      "workers": 4,
+      "repeat": 1
+    },
+    {
+      "cpu_seconds": 0.1875,
+      "peak_working_set": 10264576,
+      "private_bytes": 1691648,
+      "scenario": "unknown",
+      "size_mib": 64,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.0430282,
+        "matches": 16777216,
+        "peak_snapshot_bytes": 75497661,
+        "scanned_bytes": 67108864,
+        "snapshot_bytes": 75497661,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 0.1276389,
+          "read_seconds": 0.008487100000000001,
+          "snapshot_seconds": 0.028242500000000007
+        }
+      },
+      "throughput_mib_s": 1487.3966375539762,
+      "workers": 4,
+      "repeat": 2
+    },
+    {
+      "cpu_seconds": 0.171875,
+      "peak_working_set": 10276864,
+      "private_bytes": 1712128,
+      "scenario": "unknown",
+      "size_mib": 64,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.0447855,
+        "matches": 16777216,
+        "peak_snapshot_bytes": 75497661,
+        "scanned_bytes": 67108864,
+        "snapshot_bytes": 75497661,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 0.13414739999999997,
+          "read_seconds": 0.007859499999999998,
+          "snapshot_seconds": 0.026863800000000007
+        }
+      },
+      "throughput_mib_s": 1429.0339507206575,
+      "workers": 4,
+      "repeat": 3
+    },
+    {
+      "cpu_seconds": 0.28125,
+      "peak_working_set": 15339520,
+      "private_bytes": 1712128,
+      "scenario": "changed",
+      "size_mib": 64,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.0732677,
+        "matches": 16384,
+        "peak_snapshot_bytes": 75694269,
+        "scanned_bytes": 67108864,
+        "snapshot_bytes": 196608,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 0.24195540000000001,
+          "read_seconds": 0.0087372,
+          "snapshot_seconds": 0.0292758
+        }
+      },
+      "throughput_mib_s": 873.509063338961,
+      "workers": 4,
+      "repeat": 1
+    },
+    {
+      "cpu_seconds": 0.28125,
+      "peak_working_set": 15269888,
+      "private_bytes": 2367488,
+      "scenario": "changed",
+      "size_mib": 64,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.0835156,
+        "matches": 16384,
+        "peak_snapshot_bytes": 75694269,
+        "scanned_bytes": 67108864,
+        "snapshot_bytes": 196608,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 0.28996210000000006,
+          "read_seconds": 0.0078756,
+          "snapshot_seconds": 0.022566999999999993
+        }
+      },
+      "throughput_mib_s": 766.3238963738512,
+      "workers": 4,
+      "repeat": 2
+    },
+    {
+      "cpu_seconds": 0.28125,
+      "peak_working_set": 15261696,
+      "private_bytes": 950272,
+      "scenario": "changed",
+      "size_mib": 64,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.0716241,
+        "matches": 16384,
+        "peak_snapshot_bytes": 75694269,
+        "scanned_bytes": 67108864,
+        "snapshot_bytes": 196608,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 0.24630570000000004,
+          "read_seconds": 0.008796,
+          "snapshot_seconds": 0.022113099999999997
+        }
+      },
+      "throughput_mib_s": 893.5539853205835,
+      "workers": 4,
+      "repeat": 3
+    },
+    {
+      "cpu_seconds": 0.890625,
+      "peak_working_set": 10280960,
+      "private_bytes": 1708032,
+      "scenario": "dense",
+      "size_mib": 64,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.2332678,
+        "matches": 67108835,
+        "peak_snapshot_bytes": 75497472,
+        "scanned_bytes": 67108864,
+        "snapshot_bytes": 75497472,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 0.8349829999999995,
+          "read_seconds": 0.020916399999999998,
+          "snapshot_seconds": 0.027621500000000004
+        }
+      },
+      "throughput_mib_s": 274.36277102969206,
+      "workers": 4,
+      "repeat": 1
+    },
+    {
+      "cpu_seconds": 0.828125,
+      "peak_working_set": 10264576,
+      "private_bytes": 978944,
+      "scenario": "dense",
+      "size_mib": 64,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.2532538,
+        "matches": 67108835,
+        "peak_snapshot_bytes": 75497472,
+        "scanned_bytes": 67108864,
+        "snapshot_bytes": 75497472,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 0.9343822999999997,
+          "read_seconds": 0.0201862,
+          "snapshot_seconds": 0.025062300000000013
+        }
+      },
+      "throughput_mib_s": 252.71091687469251,
+      "workers": 4,
+      "repeat": 2
+    },
+    {
+      "cpu_seconds": 0.875,
+      "peak_working_set": 10256384,
+      "private_bytes": 1486848,
+      "scenario": "dense",
+      "size_mib": 64,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.2483737,
+        "matches": 67108835,
+        "peak_snapshot_bytes": 75497472,
+        "scanned_bytes": 67108864,
+        "snapshot_bytes": 75497472,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 0.9106040000000003,
+          "read_seconds": 0.0195114,
+          "snapshot_seconds": 0.034072699999999984
+        }
+      },
+      "throughput_mib_s": 257.6762354468287,
+      "workers": 4,
+      "repeat": 3
+    },
+    {
+      "cpu_seconds": 0.78125,
+      "peak_working_set": 10289152,
+      "private_bytes": 987136,
+      "scenario": "exact",
+      "size_mib": 256,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.2127893,
+        "matches": 1,
+        "peak_snapshot_bytes": 12,
+        "scanned_bytes": 268435456,
+        "snapshot_bytes": 12,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 0.8021590000000001,
+          "read_seconds": 0.0352837,
+          "snapshot_seconds": 0.0011698000000000019
+        }
+      },
+      "throughput_mib_s": 1203.0680114084685,
+      "workers": 4,
+      "repeat": 1
+    },
+    {
+      "cpu_seconds": 0.8125,
+      "peak_working_set": 10280960,
+      "private_bytes": 929792,
+      "scenario": "exact",
+      "size_mib": 256,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.228939,
+        "matches": 1,
+        "peak_snapshot_bytes": 12,
+        "scanned_bytes": 268435456,
+        "snapshot_bytes": 12,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 0.8688491000000004,
+          "read_seconds": 0.0273468,
+          "snapshot_seconds": 0.001141900000000003
+        }
+      },
+      "throughput_mib_s": 1118.2017917436522,
+      "workers": 4,
+      "repeat": 2
+    },
+    {
+      "cpu_seconds": 0.765625,
+      "peak_working_set": 10301440,
+      "private_bytes": 942080,
+      "scenario": "exact",
+      "size_mib": 256,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.2135512,
+        "matches": 1,
+        "peak_snapshot_bytes": 12,
+        "scanned_bytes": 268435456,
+        "snapshot_bytes": 12,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 0.8097526000000002,
+          "read_seconds": 0.027694999999999994,
+          "snapshot_seconds": 0.0012973000000000001
+        }
+      },
+      "throughput_mib_s": 1198.7757502650418,
+      "workers": 4,
+      "repeat": 3
+    },
+    {
+      "cpu_seconds": 1.046875,
+      "peak_working_set": 10391552,
+      "private_bytes": 962560,
+      "scenario": "exact-f32",
+      "size_mib": 256,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.2766961,
+        "matches": 4096,
+        "peak_snapshot_bytes": 49152,
+        "scanned_bytes": 268435456,
+        "snapshot_bytes": 49152,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 1.0442335000000007,
+          "read_seconds": 0.027791200000000005,
+          "snapshot_seconds": 0.021171300000000004
+        }
+      },
+      "throughput_mib_s": 925.2027766202704,
+      "workers": 4,
+      "repeat": 1
+    },
+    {
+      "cpu_seconds": 1.0625,
+      "peak_working_set": 10391552,
+      "private_bytes": 999424,
+      "scenario": "exact-f32",
+      "size_mib": 256,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.2684926,
+        "matches": 4096,
+        "peak_snapshot_bytes": 49152,
+        "scanned_bytes": 268435456,
+        "snapshot_bytes": 49152,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 1.0150709000000002,
+          "read_seconds": 0.027227199999999997,
+          "snapshot_seconds": 0.021352199999999984
+        }
+      },
+      "throughput_mib_s": 953.4713433442857,
+      "workers": 4,
+      "repeat": 2
+    },
+    {
+      "cpu_seconds": 1.078125,
+      "peak_working_set": 10403840,
+      "private_bytes": 983040,
+      "scenario": "exact-f32",
+      "size_mib": 256,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.2681336,
+        "matches": 4096,
+        "peak_snapshot_bytes": 49152,
+        "scanned_bytes": 268435456,
+        "snapshot_bytes": 49152,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 1.0130705999999994,
+          "read_seconds": 0.02764730000000001,
+          "snapshot_seconds": 0.02158619999999999
+        }
+      },
+      "throughput_mib_s": 954.7479316281136,
+      "workers": 4,
+      "repeat": 3
+    },
+    {
+      "cpu_seconds": 0.625,
+      "peak_working_set": 10313728,
+      "private_bytes": 1003520,
+      "scenario": "unknown",
+      "size_mib": 256,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.1648861,
+        "matches": 67108864,
+        "peak_snapshot_bytes": 301990653,
+        "scanned_bytes": 268435456,
+        "snapshot_bytes": 301990653,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 0.5126965999999996,
+          "read_seconds": 0.030149100000000012,
+          "snapshot_seconds": 0.1053498
+        }
+      },
+      "throughput_mib_s": 1552.5869069618361,
+      "workers": 4,
+      "repeat": 1
+    },
+    {
+      "cpu_seconds": 0.625,
+      "peak_working_set": 10342400,
+      "private_bytes": 1036288,
+      "scenario": "unknown",
+      "size_mib": 256,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.1833194,
+        "matches": 67108864,
+        "peak_snapshot_bytes": 301990653,
+        "scanned_bytes": 268435456,
+        "snapshot_bytes": 301990653,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 0.5874101999999995,
+          "read_seconds": 0.029165700000000003,
+          "snapshot_seconds": 0.10659119999999997
+        }
+      },
+      "throughput_mib_s": 1396.4697680660095,
+      "workers": 4,
+      "repeat": 2
+    },
+    {
+      "cpu_seconds": 0.625,
+      "peak_working_set": 10334208,
+      "private_bytes": 966656,
+      "scenario": "unknown",
+      "size_mib": 256,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.1653615,
+        "matches": 67108864,
+        "peak_snapshot_bytes": 301990653,
+        "scanned_bytes": 268435456,
+        "snapshot_bytes": 301990653,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 0.5140221000000003,
+          "read_seconds": 0.029547700000000007,
+          "snapshot_seconds": 0.10723429999999998
+        }
+      },
+      "throughput_mib_s": 1548.123353985057,
+      "workers": 4,
+      "repeat": 3
+    },
+    {
+      "cpu_seconds": 1.078125,
+      "peak_working_set": 15380480,
+      "private_bytes": 966656,
+      "scenario": "changed",
+      "size_mib": 256,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.298768,
+        "matches": 65536,
+        "peak_snapshot_bytes": 302777085,
+        "scanned_bytes": 268435456,
+        "snapshot_bytes": 786432,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 1.0613049000000003,
+          "read_seconds": 0.028552899999999992,
+          "snapshot_seconds": 0.09408620000000001
+        }
+      },
+      "throughput_mib_s": 856.8521394526857,
+      "workers": 4,
+      "repeat": 1
+    },
+    {
+      "cpu_seconds": 1.078125,
+      "peak_working_set": 15388672,
+      "private_bytes": 978944,
+      "scenario": "changed",
+      "size_mib": 256,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.2680585,
+        "matches": 65536,
+        "peak_snapshot_bytes": 302777085,
+        "scanned_bytes": 268435456,
+        "snapshot_bytes": 786432,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 0.9540676,
+          "read_seconds": 0.028631100000000007,
+          "snapshot_seconds": 0.08461289999999998
+        }
+      },
+      "throughput_mib_s": 955.01541641097,
+      "workers": 4,
+      "repeat": 2
+    },
+    {
+      "cpu_seconds": 1.046875,
+      "peak_working_set": 15417344,
+      "private_bytes": 1007616,
+      "scenario": "changed",
+      "size_mib": 256,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.2774668,
+        "matches": 65536,
+        "peak_snapshot_bytes": 302777085,
+        "scanned_bytes": 268435456,
+        "snapshot_bytes": 786432,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 0.9854186000000001,
+          "read_seconds": 0.028655900000000012,
+          "snapshot_seconds": 0.08581940000000005
+        }
+      },
+      "throughput_mib_s": 922.6329059909149,
+      "workers": 4,
+      "repeat": 3
+    },
+    {
+      "cpu_seconds": 3.515625,
+      "peak_working_set": 10321920,
+      "private_bytes": 958464,
+      "scenario": "dense",
+      "size_mib": 256,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.9035831,
+        "matches": 268435427,
+        "peak_snapshot_bytes": 301989888,
+        "scanned_bytes": 268435456,
+        "snapshot_bytes": 301989888,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 3.423417499999997,
+          "read_seconds": 0.0777264,
+          "snapshot_seconds": 0.09888370000000007
+        }
+      },
+      "throughput_mib_s": 283.31649850467545,
+      "workers": 4,
+      "repeat": 1
+    },
+    {
+      "cpu_seconds": 3.4375,
+      "peak_working_set": 10330112,
+      "private_bytes": 1024000,
+      "scenario": "dense",
+      "size_mib": 256,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.9552281,
+        "matches": 268435427,
+        "peak_snapshot_bytes": 301989888,
+        "scanned_bytes": 268435456,
+        "snapshot_bytes": 301989888,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 3.619073199999999,
+          "read_seconds": 0.07588229999999992,
+          "snapshot_seconds": 0.11062419999999995
+        }
+      },
+      "throughput_mib_s": 267.99881619897906,
+      "workers": 4,
+      "repeat": 2
+    },
+    {
+      "cpu_seconds": 3.40625,
+      "peak_working_set": 10330112,
+      "private_bytes": 1007616,
+      "scenario": "dense",
+      "size_mib": 256,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.9058781,
+        "matches": 268435427,
+        "peak_snapshot_bytes": 301989888,
+        "scanned_bytes": 268435456,
+        "snapshot_bytes": 301989888,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 3.433087600000003,
+          "read_seconds": 0.07895470000000003,
+          "snapshot_seconds": 0.09744390000000003
+        }
+      },
+      "throughput_mib_s": 282.5987293433852,
+      "workers": 4,
+      "repeat": 3
+    },
+    {
+      "cpu_seconds": 3.140625,
+      "peak_working_set": 10575872,
+      "private_bytes": 1245184,
+      "scenario": "exact",
+      "size_mib": 1024,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.8067835,
+        "matches": 1,
+        "peak_snapshot_bytes": 12,
+        "scanned_bytes": 1073741824,
+        "snapshot_bytes": 12,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 3.076227299999998,
+          "read_seconds": 0.1287844000000001,
+          "snapshot_seconds": 0.0030237000000000003
+        }
+      },
+      "throughput_mib_s": 1269.2376579342538,
+      "workers": 4,
+      "repeat": 1
+    },
+    {
+      "cpu_seconds": 3.140625,
+      "peak_working_set": 10563584,
+      "private_bytes": 1646592,
+      "scenario": "exact",
+      "size_mib": 1024,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.8184342,
+        "matches": 1,
+        "peak_snapshot_bytes": 12,
+        "scanned_bytes": 1073741824,
+        "snapshot_bytes": 12,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 3.142041599999996,
+          "read_seconds": 0.10508969999999992,
+          "snapshot_seconds": 0.0030552999999999913
+        }
+      },
+      "throughput_mib_s": 1251.1696114360811,
+      "workers": 4,
+      "repeat": 2
+    },
+    {
+      "cpu_seconds": 3.09375,
+      "peak_working_set": 10551296,
+      "private_bytes": 1241088,
+      "scenario": "exact",
+      "size_mib": 1024,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.8113791,
+        "matches": 1,
+        "peak_snapshot_bytes": 12,
+        "scanned_bytes": 1073741824,
+        "snapshot_bytes": 12,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 3.1142263,
+          "read_seconds": 0.10603899999999995,
+          "snapshot_seconds": 0.0031470999999999934
+        }
+      },
+      "throughput_mib_s": 1262.048775966746,
+      "workers": 4,
+      "repeat": 3
+    },
+    {
+      "cpu_seconds": 4.140625,
+      "peak_working_set": 10801152,
+      "private_bytes": 1241088,
+      "scenario": "exact-f32",
+      "size_mib": 1024,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 1.0816866,
+        "matches": 16384,
+        "peak_snapshot_bytes": 196608,
+        "scanned_bytes": 1073741824,
+        "snapshot_bytes": 196608,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 4.1216314,
+          "read_seconds": 0.10344770000000002,
+          "snapshot_seconds": 0.07940089999999987
+        }
+      },
+      "throughput_mib_s": 946.6697655309772,
+      "workers": 4,
+      "repeat": 1
+    },
+    {
+      "cpu_seconds": 4.171875,
+      "peak_working_set": 10739712,
+      "private_bytes": 1290240,
+      "scenario": "exact-f32",
+      "size_mib": 1024,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 1.0852392,
+        "matches": 16384,
+        "peak_snapshot_bytes": 196608,
+        "scanned_bytes": 1073741824,
+        "snapshot_bytes": 196608,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 4.134907700000007,
+          "read_seconds": 0.10245149999999999,
+          "snapshot_seconds": 0.07966829999999983
+        }
+      },
+      "throughput_mib_s": 943.5707814461549,
+      "workers": 4,
+      "repeat": 2
+    },
+    {
+      "cpu_seconds": 4.140625,
+      "peak_working_set": 10731520,
+      "private_bytes": 1241088,
+      "scenario": "exact-f32",
+      "size_mib": 1024,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 1.0820745999999999,
+        "matches": 16384,
+        "peak_snapshot_bytes": 196608,
+        "scanned_bytes": 1073741824,
+        "snapshot_bytes": 196608,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 4.121302100000007,
+          "read_seconds": 0.10301180000000006,
+          "snapshot_seconds": 0.07961789999999984
+        }
+      },
+      "throughput_mib_s": 946.3303177063764,
+      "workers": 4,
+      "repeat": 3
+    },
+    {
+      "cpu_seconds": 2.53125,
+      "peak_working_set": 10571776,
+      "private_bytes": 1224704,
+      "scenario": "unknown",
+      "size_mib": 1024,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.6624495,
+        "matches": 268435456,
+        "peak_snapshot_bytes": 1207962621,
+        "scanned_bytes": 1073741824,
+        "snapshot_bytes": 1207962621,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 2.1146820999999965,
+          "read_seconds": 0.10858180000000009,
+          "snapshot_seconds": 0.3987091000000004
+        }
+      },
+      "throughput_mib_s": 1545.7782064897021,
+      "workers": 4,
+      "repeat": 1
+    },
+    {
+      "cpu_seconds": 2.4375,
+      "peak_working_set": 10571776,
+      "private_bytes": 1245184,
+      "scenario": "unknown",
+      "size_mib": 1024,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.6570211,
+        "matches": 268435456,
+        "peak_snapshot_bytes": 1207962621,
+        "scanned_bytes": 1073741824,
+        "snapshot_bytes": 1207962621,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 2.0730952000000027,
+          "read_seconds": 0.13843939999999996,
+          "snapshot_seconds": 0.3938556000000003
+        }
+      },
+      "throughput_mib_s": 1558.5496417086147,
+      "workers": 4,
+      "repeat": 2
+    },
+    {
+      "cpu_seconds": 2.515625,
+      "peak_working_set": 10575872,
+      "private_bytes": 1253376,
+      "scenario": "unknown",
+      "size_mib": 1024,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 0.6644809,
+        "matches": 268435456,
+        "peak_snapshot_bytes": 1207962621,
+        "scanned_bytes": 1073741824,
+        "snapshot_bytes": 1207962621,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 2.129713600000002,
+          "read_seconds": 0.10824909999999975,
+          "snapshot_seconds": 0.3939427000000001
+        }
+      },
+      "throughput_mib_s": 1541.0525720152377,
+      "workers": 4,
+      "repeat": 3
+    },
+    {
+      "cpu_seconds": 4.234375,
+      "peak_working_set": 15732736,
+      "private_bytes": 1093632,
+      "scenario": "changed",
+      "size_mib": 1024,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 1.0783821,
+        "matches": 262144,
+        "peak_snapshot_bytes": 1211108349,
+        "scanned_bytes": 1073741824,
+        "snapshot_bytes": 3145728,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 3.8991109000000046,
+          "read_seconds": 0.10714600000000002,
+          "snapshot_seconds": 0.2997751999999996
+        }
+      },
+      "throughput_mib_s": 949.5706577473792,
+      "workers": 4,
+      "repeat": 1
+    },
+    {
+      "cpu_seconds": 4.265625,
+      "peak_working_set": 15716352,
+      "private_bytes": 1093632,
+      "scenario": "changed",
+      "size_mib": 1024,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 1.0922296,
+        "matches": 262144,
+        "peak_snapshot_bytes": 1211108349,
+        "scanned_bytes": 1073741824,
+        "snapshot_bytes": 3145728,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 3.942210200000003,
+          "read_seconds": 0.10931809999999981,
+          "snapshot_seconds": 0.30751480000000037
+        }
+      },
+      "throughput_mib_s": 937.5318156548769,
+      "workers": 4,
+      "repeat": 2
+    },
+    {
+      "cpu_seconds": 4.203125,
+      "peak_working_set": 15720448,
+      "private_bytes": 1081344,
+      "scenario": "changed",
+      "size_mib": 1024,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 1.0720866,
+        "matches": 262144,
+        "peak_snapshot_bytes": 1211108349,
+        "scanned_bytes": 1073741824,
+        "snapshot_bytes": 3145728,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 3.840763600000003,
+          "read_seconds": 0.10528439999999992,
+          "snapshot_seconds": 0.30292410000000025
+        }
+      },
+      "throughput_mib_s": 955.146720423518,
+      "workers": 4,
+      "repeat": 3
+    },
+    {
+      "cpu_seconds": 13.84375,
+      "peak_working_set": 10592256,
+      "private_bytes": 1667072,
+      "scenario": "dense",
+      "size_mib": 1024,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 3.6179864,
+        "matches": 1073741795,
+        "peak_snapshot_bytes": 1207959552,
+        "scanned_bytes": 1073741824,
+        "snapshot_bytes": 1207959552,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 13.784273700000009,
+          "read_seconds": 0.2883753999999998,
+          "snapshot_seconds": 0.3746612000000002
+        }
+      },
+      "throughput_mib_s": 283.0303618609512,
+      "workers": 4,
+      "repeat": 1
+    },
+    {
+      "cpu_seconds": 13.859375,
+      "peak_working_set": 10579968,
+      "private_bytes": 1220608,
+      "scenario": "dense",
+      "size_mib": 1024,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 3.5731686,
+        "matches": 1073741795,
+        "peak_snapshot_bytes": 1207959552,
+        "scanned_bytes": 1073741824,
+        "snapshot_bytes": 1207959552,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 13.608433300000002,
+          "read_seconds": 0.27996620000000005,
+          "snapshot_seconds": 0.38918659999999994
+        }
+      },
+      "throughput_mib_s": 286.58037574829245,
+      "workers": 4,
+      "repeat": 2
+    },
+    {
+      "cpu_seconds": 13.875,
+      "peak_working_set": 10604544,
+      "private_bytes": 1724416,
+      "scenario": "dense",
+      "size_mib": 1024,
+      "snapshot_root": "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target/benchmark-snapshots",
+      "stats": {
+        "complete": true,
+        "elapsed_seconds": 3.5789784,
+        "matches": 1073741795,
+        "peak_snapshot_bytes": 1207959552,
+        "scanned_bytes": 1073741824,
+        "snapshot_bytes": 1207959552,
+        "unreadable_bytes": 0,
+        "worker_timings": {
+          "match_seconds": 13.614641399999996,
+          "read_seconds": 0.3039253999999998,
+          "snapshot_seconds": 0.3804628999999998
+        }
+      },
+      "throughput_mib_s": 286.1151662720289,
+      "workers": 4,
+      "repeat": 3
+    }
+  ],
+  "completed_at": "2026-11-30T16:59:46.1689621+00:00"
+}

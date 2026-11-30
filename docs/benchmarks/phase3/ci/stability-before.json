@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "source_revision": "4cf6246",
+  "executable_sha256": "4B49057D13EAC930BD09CA65C21F836061791F729C39D0BD6058DC966600EF21",
+  "timestamp": "2026-11-30T17:03:59.6016408+00:00",
+  "processor": "AMD64 Family 25 Model 17 Stepping 1, AuthenticAMD",
+  "repeats": 9,
+  "only_explicit_cells": false,
+  "allow_subset": false,
+  "comparison_inputs": [
+    "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target\\benchmarks\\ci/paired-before.json",
+    "D:\\a\\cheat-engine-in-rust\\cheat-engine-in-rust\\target\\benchmarks\\ci/paired-after.json"
+  ],
+  "notes": "Paired old/new samples with alternating execution order. No compilation or other test suite overlaps this run. Fresh fixed-seed target per sample, four workers, same volume and no filesystem cache flush. Cells are selected from elapsed-time regressions above 10 percent and/or explicitly requested controls.",
+  "results": []
+}

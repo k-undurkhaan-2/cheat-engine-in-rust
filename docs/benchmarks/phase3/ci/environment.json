@@ -1,0 +1,15 @@
+{
+  "captured_at": "2026-11-30T16:57:54.072249+00:00",
+  "cpu_name": "AMD EPYC 9V74 80-Core Processor                ",
+  "logical_processors": 4,
+  "operating_system": "Windows-2025Server-10.0.26100-SP0",
+  "architecture": "AMD64",
+  "physical_memory_bytes": 17174360064,
+  "available_memory_bytes": 14294441984,
+  "memory_load_percent": 16,
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "source_revision": "97e3713e6ed465f40fa405944d288eb3c81cdfde",
+  "github_run_id": "46466442398",
+  "github_run_attempt": "1",
+  "notes": "Captured before serial measurements, after baseline compilation. Available memory is a point-in-time observation, not a reserved budget. Filesystem caches are not flushed."
+}
