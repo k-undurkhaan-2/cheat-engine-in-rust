@@ -1,11 +1,21 @@
 use crate::{AddressExpr, Result, ValueType, invalid};
 use serde::Serialize;
-use std::path::Path;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    sync::OnceLock,
+};
 use xmltree::{Element, XMLNode};
 
 #[derive(Clone)]
 pub struct CheatTable {
     root: Element,
+    index: OnceLock<std::result::Result<TableIndex, String>>,
+}
+#[derive(Clone)]
+struct TableIndex {
+    records: Vec<MemoryRecord>,
+    ids: BTreeMap<u32, usize>,
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct MemoryRecord {
@@ -50,10 +60,32 @@ impl Default for CheatTable {
             .insert("CheatEngineTableVersion".into(), "45".into());
         root.children
             .push(XMLNode::Element(Element::new("CheatEntries")));
-        Self { root }
+        Self {
+            root,
+            index: OnceLock::new(),
+        }
     }
 }
 impl CheatTable {
+    pub(crate) fn write_entry(
+        &mut self,
+        id: u32,
+        exported_id: u32,
+        output: &mut impl std::io::Write,
+    ) -> Result<()> {
+        let entry = find_mut(&mut self.root, id).ok_or_else(|| invalid("entry not found"))?;
+        put(entry, "ID", exported_id);
+        let result = entry
+            .write_with_config(
+                output,
+                xmltree::EmitterConfig::new()
+                    .perform_indent(true)
+                    .write_document_declaration(false),
+            )
+            .map_err(|e| invalid(e.to_string()));
+        self.index.take();
+        result
+    }
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
         Self::parse(&std::fs::read_to_string(path)?)
     }
@@ -65,7 +97,10 @@ impl CheatTable {
         if root.name != "CheatTable" {
             return Err(invalid("expected CheatTable XML root"));
         }
-        let table = Self { root };
+        let table = Self {
+            root,
+            index: OnceLock::new(),
+        };
         let records = table.records()?;
         let mut ids = std::collections::BTreeSet::new();
         for record in records {
@@ -102,16 +137,32 @@ impl CheatTable {
         text(&self.root, "LuaScript").unwrap_or_default()
     }
     pub fn records(&self) -> Result<Vec<MemoryRecord>> {
-        let mut output = Vec::new();
-        if let Some(entries) = self.root.get_child("CheatEntries") {
-            collect(entries, None, &mut output)?;
-        }
-        Ok(output)
+        Ok(self.index()?.records.clone())
+    }
+    fn index(&self) -> Result<&TableIndex> {
+        self.index
+            .get_or_init(|| {
+                let mut records = Vec::new();
+                if let Some(entries) = self.root.get_child("CheatEntries") {
+                    collect(entries, None, &mut records).map_err(|e| e.to_string())?;
+                }
+                let mut ids = BTreeMap::new();
+                for (i, record) in records.iter().enumerate() {
+                    if ids.insert(record.id, i).is_some() {
+                        return Err("duplicate CT entry ID".into());
+                    }
+                }
+                Ok(TableIndex { records, ids })
+            })
+            .as_ref()
+            .map_err(invalid)
     }
     pub fn record(&self, id: u32) -> Result<MemoryRecord> {
-        self.records()?
-            .into_iter()
-            .find(|r| r.id == id)
+        let index = self.index()?;
+        index
+            .ids
+            .get(&id)
+            .map(|&i| index.records[i].clone())
             .ok_or_else(|| invalid(format!("entry {id} not found")))
     }
     pub fn add(
@@ -147,6 +198,7 @@ impl CheatTable {
             .expect("created entries")
             .children
             .push(XMLNode::Element(entry));
+        self.index.take();
         Ok(id)
     }
     pub fn set(&mut self, id: u32, field: &str, value: &str) -> Result<()> {
@@ -190,6 +242,7 @@ impl CheatTable {
                 ));
             }
         }
+        self.index.take();
         Ok(())
     }
     pub fn remove(&mut self, id: u32) -> Result<()> {
@@ -206,10 +259,86 @@ impl CheatTable {
             })
         }
         if remove(&mut self.root, id) {
+            self.index.take();
             Ok(())
         } else {
             Err(invalid("entry not found"))
         }
+    }
+    /// Freeze a stable pre-order selection, including missing explicitly selected
+    /// IDs so batch operations can report their individual failures.
+    pub fn selected_ids(&self, ids: &[u32], recursive: bool) -> Result<Vec<u32>> {
+        let index = self.index()?;
+        let requested: BTreeSet<_> = ids.iter().copied().collect();
+        let mut selected = BTreeSet::new();
+        let mut output = Vec::new();
+        for record in &index.records {
+            if ids.is_empty()
+                || requested.contains(&record.id)
+                || recursive && record.parent.is_some_and(|p| selected.contains(&p))
+            {
+                selected.insert(record.id);
+                output.push(record.id);
+            }
+        }
+        output.extend(requested.difference(&selected).copied());
+        Ok(output)
+    }
+    pub fn move_record(
+        &mut self,
+        id: u32,
+        parent: Option<u32>,
+        position: Option<usize>,
+    ) -> Result<()> {
+        self.record(id)?;
+        if let Some(parent) = parent {
+            self.record(parent)?;
+            if self.selected_ids(&[id], true)?.contains(&parent) {
+                return Err(invalid("CT move would create a hierarchy cycle"));
+            }
+        }
+        let count = self
+            .index()?
+            .records
+            .iter()
+            .filter(|r| r.parent == parent && r.id != id)
+            .count();
+        if position.is_some_and(|p| p > count) {
+            return Err(invalid("CT child position out of range"));
+        }
+        fn take(node: &mut Element, id: u32) -> Option<Element> {
+            if let Some(i) = node.children.iter().position(|n| matches!(n, XMLNode::Element(e) if e.name == "CheatEntry" && text(e,"ID").and_then(|s| s.parse::<u32>().ok()) == Some(id)))
+                && let XMLNode::Element(entry) = node.children.remove(i) { return Some(entry); }
+            node.children.iter_mut().find_map(|n| match n {
+                XMLNode::Element(e) if matches!(e.name.as_str(), "CheatEntries" | "CheatEntry") => {
+                    take(e, id)
+                }
+                _ => None,
+            })
+        }
+        let entry = take(&mut self.root, id).ok_or_else(|| invalid("entry not found"))?;
+        let parent = if let Some(parent) = parent {
+            find_mut(&mut self.root, parent).expect("validated parent outside subtree")
+        } else {
+            &mut self.root
+        };
+        if parent.get_child("CheatEntries").is_none() {
+            parent
+                .children
+                .push(XMLNode::Element(Element::new("CheatEntries")));
+        }
+        let entries = parent.get_mut_child("CheatEntries").unwrap();
+        let position = position.unwrap_or(count);
+        let insert = entries
+            .children
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| matches!(n, XMLNode::Element(e) if e.name == "CheatEntry"))
+            .nth(position)
+            .map_or(entries.children.len(), |(i, _)| i);
+        entries.children.insert(insert, XMLNode::Element(entry));
+        self.index.take();
+        Ok(())
     }
 }
 fn find_mut(node: &mut Element, id: u32) -> Option<&mut Element> {

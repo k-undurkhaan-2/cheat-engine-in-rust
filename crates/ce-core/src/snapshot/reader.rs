@@ -12,10 +12,29 @@ pub struct SnapshotReader {
     pub manifest: SnapshotManifest,
 }
 impl SnapshotReader {
+    /// Visit captured bytes in address order without hex encoding or reopening
+    /// the index for each block. Validity contains one 0/1 byte per data byte.
+    pub fn visit_memory_blocks(
+        &self,
+        index: u64,
+        cancel: &Cancellation,
+        mut visit: impl FnMut(&SnapshotBlock, &[u8], &[u8]) -> Result<()>,
+    ) -> Result<()> {
+        let frame = self.frame(index)?;
+        if frame.mode != SnapshotMode::MemoryRegions {
+            return Err(invalid("pointer maps require memory-regions frames"));
+        }
+        let mut cursor = DataCursor::new(&self.directory(index)?, frame.chunk_size)?;
+        while cursor.next()? {
+            cancel.check()?;
+            visit(cursor.block.as_ref().unwrap(), &cursor.bytes, &cursor.flags)?;
+        }
+        Ok(())
+    }
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
         let root = root.as_ref().canonicalize()?;
         let manifest: SnapshotManifest = read_json(&child(&root, "manifest.json")?)?;
-        if manifest.version != SNAPSHOT_VERSION
+        if !(1..=SNAPSHOT_VERSION).contains(&manifest.version)
             || ![4, 8].contains(&manifest.identity.pointer_width)
         {
             return Err(invalid("unsupported snapshot format or pointer width"));
@@ -37,7 +56,7 @@ impl SnapshotReader {
             return Err(invalid("frame metadata checksum mismatch"));
         }
         let frame: SnapshotFrame = read_json(&path)?;
-        if frame.version != SNAPSHOT_VERSION
+        if frame.version != self.manifest.version
             || frame.index != index
             || frame.mode != self.manifest.request.mode
             || frame.sampling != self.manifest.request.sampling

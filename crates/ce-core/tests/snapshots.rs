@@ -1,4 +1,73 @@
 use ce_core::*;
+
+#[test]
+fn v1_series_remains_readable_and_appendable_without_new_semantics() {
+    use sha2::{Digest, Sha256};
+    let temp = tempfile::tempdir().unwrap();
+    let memory = Memory::new(8);
+    let ctx = ScriptContext::new(memory);
+    let mut request = SnapshotRequest::new(
+        temp.path().join("legacy.cersnap"),
+        SnapshotMode::MemoryRegions,
+        SnapshotSource::Regions {
+            options: ScanOptions {
+                start: 0x1000,
+                end: 0x3000,
+                ..Default::default()
+            },
+        },
+    );
+    capture_snapshot(&ctx, &request, None, &SnapshotProgress::default()).unwrap();
+    let manifest_path = request.output.join("manifest.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+    let frame_path = request
+        .output
+        .join(manifest["frames"][0]["directory"].as_str().unwrap())
+        .join("frame.json");
+    let mut frame: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&frame_path).unwrap()).unwrap();
+    manifest["version"] = 1.into();
+    frame["version"] = 1.into();
+    for region in frame["regions"].as_array_mut().unwrap() {
+        region.as_object_mut().unwrap().remove("copy_on_write");
+    }
+    let bytes = serde_json::to_vec_pretty(&frame).unwrap();
+    manifest["frames"][0]["sha256"] = format!("{:x}", Sha256::digest(&bytes)).into();
+    std::fs::write(frame_path, bytes).unwrap();
+    std::fs::write(
+        &manifest_path,
+        serde_json::to_vec_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+    let legacy = SnapshotReader::open(&request.output).unwrap();
+    legacy.verify().unwrap();
+    assert!(
+        legacy
+            .frame(0)
+            .unwrap()
+            .regions
+            .iter()
+            .all(|r| r.copy_on_write.is_none())
+    );
+    request.append = true;
+    capture_snapshot(&ctx, &request, None, &SnapshotProgress::default()).unwrap();
+    let appended = SnapshotReader::open(&request.output).unwrap();
+    appended.verify().unwrap();
+    assert_eq!(appended.frame(1).unwrap().version, 1);
+    if let SnapshotSource::Regions { options } = &mut request.source {
+        options.copy_on_write = Some(false);
+    }
+    assert!(capture_snapshot(&ctx, &request, None, &SnapshotProgress::default()).is_err());
+    assert_eq!(
+        SnapshotReader::open(&request.output)
+            .unwrap()
+            .manifest
+            .frames
+            .len(),
+        2
+    );
+}
 use std::{
     path::Path,
     sync::{
@@ -65,6 +134,7 @@ impl MemoryAccess for Memory {
     }
     fn regions(&self) -> Result<Vec<MemoryRegion>> {
         Ok(vec![MemoryRegion {
+            copy_on_write: Some(false),
             base: 0x1000,
             size: self.region_size.load(Ordering::Relaxed) as u64,
             readable: true,

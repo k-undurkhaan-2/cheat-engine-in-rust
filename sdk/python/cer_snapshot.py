@@ -1,4 +1,4 @@
-"""Streaming reader for CER snapshot format 1; Python 3.11+, standard library only.
+"""Streaming reader for CER snapshot formats 1 and 2; Python 3.11+, standard library only.
 
 Addresses are hex strings in interchange records; bytes/valid are hexadecimal,
 with one 00/01 validity byte per payload byte. No process APIs are used.
@@ -70,7 +70,7 @@ class Dataset:
     def __init__(self, directory):
         self.root = Path(directory).resolve()
         self.manifest = _json(_member(self.root, "manifest.json"))
-        if self.manifest["version"] != 1 or self.manifest["identity"]["pointer_width"] not in (4, 8):
+        if self.manifest["version"] not in (1, 2) or self.manifest["identity"]["pointer_width"] not in (4, 8):
             raise ValueError("unsupported snapshot format")
 
     def directory(self, frame):
@@ -87,7 +87,7 @@ class Dataset:
             raise ValueError("frame metadata checksum mismatch")
         meta = _json(path)
         request = self.manifest["request"]
-        if (meta["version"] != 1 or meta["index"] != frame or meta["mode"] != request["mode"]
+        if (meta["version"] != self.manifest["version"] or meta["index"] != frame or meta["mode"] != request["mode"]
                 or meta["sampling"] != request["sampling"] or not 0 < meta["chunk_size"] <= MAX_JSON):
             raise ValueError("invalid frame metadata")
         return meta

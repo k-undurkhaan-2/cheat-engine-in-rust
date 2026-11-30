@@ -1,4 +1,290 @@
 use ce_core::*;
+
+#[test]
+fn ct_cached_hierarchy_and_partial_batches_preserve_state() {
+    let m = Mock::new(vec![0; 32]);
+    let ctx = ScriptContext::new(m.clone());
+    let mut table = CheatTable::parse(r#"<CheatTable Extra="keep"><Unknown>root</Unknown><CheatEntries><CheatEntry><ID>10</ID><Description>group</Description><GroupHeader>1</GroupHeader><Unknown>entry</Unknown></CheatEntry></CheatEntries></CheatTable>"#).unwrap();
+    let a = table
+        .add("first", ValueType::U32, "1000", Some(10))
+        .unwrap();
+    let b = table
+        .add("second", ValueType::U32, "1004", Some(10))
+        .unwrap();
+    let c = table.add("third", ValueType::U32, "1008", None).unwrap();
+    assert!(table.move_record(10, Some(a), None).is_err());
+    table.move_record(c, Some(10), Some(1)).unwrap();
+    assert_eq!(
+        table.selected_ids(&[10, a, 10], true).unwrap(),
+        vec![10, a, c, b]
+    );
+    let xml = table.to_xml().unwrap();
+    assert!(xml.contains("Extra=\"keep\"") && xml.contains("<Unknown>entry</Unknown>"));
+    *ctx.table.lock().unwrap() = table;
+    ctx.set_active(a, true).unwrap();
+    ctx.set_record_field(a, "description", "still frozen")
+        .unwrap();
+    assert!(ctx.freezes.active(a));
+    ctx.table
+        .lock()
+        .unwrap()
+        .move_record(a, None, None)
+        .unwrap();
+    assert!(ctx.freezes.active(a));
+    ctx.set_record_field(a, "address", "100C").unwrap();
+    assert!(!ctx.freezes.active(a));
+    let mut request = TableBatchRequest {
+        operation: TableBatchOperation::Write,
+        ids: vec![a, b, c, a],
+        recursive: false,
+        include_scripts: false,
+        stop_on_error: false,
+        verify: true,
+        values: [(a, "7".into()), (b, "bad".into()), (c, "9".into())].into(),
+    };
+    let report = execute_table_batch(&ctx, &request, |_, _| unreachable!()).unwrap();
+    assert_eq!(
+        report
+            .items
+            .iter()
+            .filter(|i| i.status == "success")
+            .count(),
+        2
+    );
+    assert_eq!(
+        report.items.iter().filter(|i| i.status == "failed").count(),
+        1
+    );
+    assert_eq!(ctx.read_record(a).unwrap(), "7");
+    assert_eq!(ctx.read_record(c).unwrap(), "9");
+    request.ids = vec![b, a];
+    request.stop_on_error = true;
+    request.values.insert(a, "10".into());
+    let report = execute_table_batch(&ctx, &request, |_, _| unreachable!()).unwrap();
+    assert!(!report.completed);
+    assert_eq!(ctx.read_record(a).unwrap(), "7");
+}
+
+#[test]
+fn numeric_thresholds_and_delta_preserve_integer_precision() {
+    let root = tempfile::tempdir().unwrap();
+    for ty in [
+        ValueType::U8,
+        ValueType::I8,
+        ValueType::U16,
+        ValueType::I16,
+        ValueType::U32,
+        ValueType::I32,
+        ValueType::U64,
+        ValueType::I64,
+    ] {
+        let initial = if ty == ValueType::U64 {
+            "18446744073709551614"
+        } else if ty == ValueType::I64 {
+            "9223372036854775806"
+        } else {
+            "120"
+        };
+        let next = if ty == ValueType::U64 {
+            "18446744073709551615"
+        } else if ty == ValueType::I64 {
+            "9223372036854775807"
+        } else {
+            "121"
+        };
+        let memory = Mock::new(ty.encode(initial).unwrap());
+        let mut scan = ScanSession::new(memory.clone(), ty, options(root.path(), 2));
+        let cancel = Cancellation::default();
+        assert_eq!(
+            scan.first(
+                ScanQuery {
+                    mode: ScanMode::GreaterThan,
+                    ..ScanQuery::exact("1")
+                },
+                &cancel
+            )
+            .unwrap()
+            .matches,
+            1
+        );
+        *memory.data.lock().unwrap() = ty.encode(next).unwrap();
+        assert_eq!(
+            scan.next(
+                ScanQuery {
+                    mode: ScanMode::IncreasedBy,
+                    ..ScanQuery::exact("1")
+                },
+                &cancel
+            )
+            .unwrap()
+            .matches,
+            1
+        );
+        let frozen = scan.view().unwrap();
+        *memory.data.lock().unwrap() = ty.encode("0").unwrap();
+        assert_eq!(
+            scan.next(
+                ScanQuery {
+                    mode: ScanMode::IncreasedBy,
+                    ..ScanQuery::exact("1")
+                },
+                &cancel
+            )
+            .unwrap()
+            .matches,
+            0
+        );
+        assert_eq!(
+            frozen.raw_page(0, 1).unwrap()[0].bytes,
+            ty.encode(next).unwrap()
+        );
+    }
+}
+
+#[test]
+fn float_rounding_handles_precision_negative_endpoints_and_special_values() {
+    let root = tempfile::tempdir().unwrap();
+    for ty in [ValueType::F32, ValueType::F64] {
+        let values = [
+            "-2", "-1.5", "-1", "-0.5", "-0.0", "0", "0.5", "1", "1.5", "2", "NaN", "inf",
+        ];
+        let data = values.iter().flat_map(|s| ty.encode(s).unwrap()).collect();
+        let mut scan = ScanSession::new(Mock::new(data), ty, options(root.path(), 2));
+        let mut run = |value: &str, rounding| {
+            scan.first(
+                ScanQuery {
+                    rounding,
+                    ..ScanQuery::exact(value)
+                },
+                &Cancellation::default(),
+            )
+            .unwrap()
+            .matches
+        };
+        assert_eq!(
+            run("1", FloatMatchMode::ExtremeRounded),
+            if ty == ValueType::F32 { 6 } else { 3 }
+        );
+        assert_eq!(run("-1", FloatMatchMode::Truncated), 2);
+        assert_eq!(run("1", FloatMatchMode::Rounded), 1);
+        assert_eq!(run("1.0", FloatMatchMode::Rounded), 1);
+        assert_eq!(run("0", FloatMatchMode::Native), 2);
+        assert_eq!(run("NaN", FloatMatchMode::Native), 0);
+        assert_eq!(run("inf", FloatMatchMode::Native), 1);
+        assert_eq!(run("15e-1", FloatMatchMode::Rounded), 0);
+        assert_eq!(run("15e-1", FloatMatchMode::Truncated), 2);
+        assert!(
+            scan.first(
+                ScanQuery {
+                    rounding: FloatMatchMode::Rounded,
+                    epsilon: 0.1,
+                    ..ScanQuery::exact("1")
+                },
+                &Cancellation::default()
+            )
+            .is_err()
+        );
+    }
+    let values = [1.04_f64, 1.049, 1.05, 1.09];
+    let mut scan = ScanSession::new(
+        Mock::new(values.into_iter().flat_map(f64::to_le_bytes).collect()),
+        ValueType::F64,
+        options(root.path(), 1),
+    );
+    assert_eq!(
+        scan.first(
+            ScanQuery {
+                rounding: FloatMatchMode::Rounded,
+                ..ScanQuery::exact("1.0")
+            },
+            &Cancellation::default()
+        )
+        .unwrap()
+        .matches,
+        3
+    );
+    assert_eq!(
+        scan.first(
+            ScanQuery {
+                rounding: FloatMatchMode::Rounded,
+                ..ScanQuery::exact("1.00")
+            },
+            &Cancellation::default()
+        )
+        .unwrap()
+        .matches,
+        0
+    );
+}
+
+#[test]
+fn raw_pages_seek_sparse_and_dense_generations_and_suffix_filters() {
+    let root = tempfile::tempdir().unwrap();
+    let data: Vec<u8> = (0..65536).map(|i| (i % 251) as u8).collect();
+    let memory = Mock::new(data.clone());
+    let mut config = options(root.path(), 3);
+    config.chunk_size = 4096;
+    let mut scan = ScanSession::new(memory, ValueType::U8, config);
+    scan.first(ScanQuery::mode(ScanMode::Unknown), &Cancellation::default())
+        .unwrap();
+    let old = scan.view().unwrap();
+    for offset in [32767_u64, 0, 65530, 4095, 65536] {
+        let actual = old.raw_page(offset, 17).unwrap();
+        let expected = data
+            .iter()
+            .enumerate()
+            .skip(offset as usize)
+            .take(17)
+            .map(|(i, &b)| (0x1000 + i as u64, vec![b]))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            actual
+                .into_iter()
+                .map(|s| (s.address, s.bytes))
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+    scan.next(ScanQuery::exact("42"), &Cancellation::default())
+        .unwrap();
+    let expected: Vec<_> = data
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| **b == 42)
+        .map(|(i, _)| 0x1000 + i as u64)
+        .collect();
+    for offset in [0, 1, 33, 100, 260] {
+        assert_eq!(
+            scan.page(offset, 3)
+                .unwrap()
+                .into_iter()
+                .map(|r| r.address)
+                .collect::<Vec<_>>(),
+            expected
+                .iter()
+                .copied()
+                .skip(offset as usize)
+                .take(3)
+                .collect::<Vec<_>>()
+        );
+    }
+    scan.options.address_suffix = Some("F".into());
+    scan.options.copy_on_write = Some(false);
+    assert_eq!(
+        scan.first(ScanQuery::mode(ScanMode::Unknown), &Cancellation::default())
+            .unwrap()
+            .matches,
+        4096
+    );
+    scan.options.copy_on_write = Some(true);
+    assert_eq!(
+        scan.first(ScanQuery::mode(ScanMode::Unknown), &Cancellation::default())
+            .unwrap()
+            .matches,
+        0
+    );
+    assert_eq!(old.raw_page(10, 1).unwrap()[0].bytes, vec![10]);
+}
 use std::{
     sync::{
         Arc, Mutex,
@@ -48,6 +334,7 @@ impl MemoryAccess for Mock {
     }
     fn regions(&self) -> Result<Vec<MemoryRegion>> {
         Ok(vec![MemoryRegion {
+            copy_on_write: Some(false),
             base: 0x1000,
             size: self.data.lock().unwrap().len() as u64,
             readable: true,
@@ -713,7 +1000,8 @@ fn range_rescan_and_unaligned_numeric() {
                 mode: ScanMode::Range,
                 value: "2".into(),
                 upper: Some("4".into()),
-                epsilon: 0.0
+                epsilon: 0.0,
+                rounding: FloatMatchMode::Native,
             },
             &Cancellation::default()
         )
@@ -822,6 +1110,91 @@ fn ct_byte_lengths_ignore_preserved_unicode_metadata() {
     table.set(id, "type", "utf16").unwrap();
     table.set(id, "length", "3").unwrap();
     assert_eq!(table.record(id).unwrap().length, 6);
+}
+
+#[test]
+fn every_integer_boundary_rejects_wrapping_delta_matches() {
+    let root = tempfile::tempdir().unwrap();
+    for ty in [
+        ValueType::U8,
+        ValueType::I8,
+        ValueType::U16,
+        ValueType::I16,
+        ValueType::U32,
+        ValueType::I32,
+        ValueType::U64,
+        ValueType::I64,
+    ] {
+        let bits = ty.width().unwrap() * 8;
+        let signed = matches!(
+            ty,
+            ValueType::I8 | ValueType::I16 | ValueType::I32 | ValueType::I64
+        );
+        let min = if signed { -(1_i128 << (bits - 1)) } else { 0 };
+        let max = (1_i128 << (bits - usize::from(signed))) - 1;
+        for workers in [1, 4] {
+            let memory = Mock::new(ty.encode(&max.to_string()).unwrap());
+            let mut scan = ScanSession::new(memory.clone(), ty, options(root.path(), workers));
+            scan.first(ScanQuery::mode(ScanMode::Unknown), &Cancellation::default())
+                .unwrap();
+            *memory.data.lock().unwrap() = ty.encode(&min.to_string()).unwrap();
+            assert_eq!(
+                scan.next(
+                    ScanQuery {
+                        mode: ScanMode::IncreasedBy,
+                        ..ScanQuery::exact("1")
+                    },
+                    &Cancellation::default()
+                )
+                .unwrap()
+                .matches,
+                0
+            );
+            scan.first(ScanQuery::mode(ScanMode::Unknown), &Cancellation::default())
+                .unwrap();
+            *memory.data.lock().unwrap() = ty.encode(&max.to_string()).unwrap();
+            assert_eq!(
+                scan.next(
+                    ScanQuery {
+                        mode: ScanMode::DecreasedBy,
+                        ..ScanQuery::exact("1")
+                    },
+                    &Cancellation::default()
+                )
+                .unwrap()
+                .matches,
+                0
+            );
+            if signed {
+                *memory.data.lock().unwrap() = ty.encode("-1").unwrap();
+                assert_eq!(
+                    scan.first(
+                        ScanQuery {
+                            mode: ScanMode::LessThan,
+                            ..ScanQuery::exact("0")
+                        },
+                        &Cancellation::default()
+                    )
+                    .unwrap()
+                    .matches,
+                    1
+                );
+                *memory.data.lock().unwrap() = ty.encode("-2").unwrap();
+                assert_eq!(
+                    scan.next(
+                        ScanQuery {
+                            mode: ScanMode::IncreasedBy,
+                            ..ScanQuery::exact("-1")
+                        },
+                        &Cancellation::default()
+                    )
+                    .unwrap()
+                    .matches,
+                    1
+                );
+            }
+        }
+    }
 }
 
 #[test]

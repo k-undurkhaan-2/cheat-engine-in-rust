@@ -25,6 +25,8 @@ pub struct MemoryRegion {
     pub readable: bool,
     pub writable: bool,
     pub executable: bool,
+    #[serde(default)]
+    pub copy_on_write: Option<bool>,
     pub kind: RegionKind,
 }
 

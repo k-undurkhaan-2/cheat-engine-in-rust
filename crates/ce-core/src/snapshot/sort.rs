@@ -143,7 +143,7 @@ impl SampleRef {
 pub(crate) fn sort_sample_refs(input: &Path, output: &Path, cancel: &Cancellation) -> Result<()> {
     sort_sample_refs_with_budget(input, output, 8 * 1024 * 1024, cancel)
 }
-fn sort_sample_refs_with_budget(
+pub(crate) fn sort_sample_refs_with_budget(
     input: &Path,
     output: &Path,
     budget: usize,
