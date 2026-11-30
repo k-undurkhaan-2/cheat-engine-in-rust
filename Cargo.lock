@@ -136,7 +136,9 @@ version = "0.1.0"
 dependencies = [
  "ce-core",
  "mlua",
+ "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

@@ -1,5 +1,7 @@
 mod objects;
 mod snapshots;
+mod version;
+pub use version::*;
 #[cfg(all(test, windows))]
 mod tests;
 use ce_core::*;
@@ -56,6 +58,11 @@ impl LuaRuntime {
     fn register(&self) -> mlua::Result<()> {
         let lua = &self.lua;
         snapshots::register(lua, self.context.clone())?;
+        let cer: mlua::Table = lua.globals().get("cer")?;
+        cer.set(
+            "runtime",
+            lua.create_function(|lua, ()| snapshots::to_lua(lua, runtime_info()))?,
+        )?;
         let globals = lua.globals();
         let ctx = self.context.clone();
         lua.set_global_hook(

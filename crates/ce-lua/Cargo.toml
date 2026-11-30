@@ -3,7 +3,16 @@ name = "ce-lua"
 version.workspace = true
 edition.workspace = true
 
+[features]
+default = ["lua53"]
+lua53 = ["mlua/lua53"]
+lua54 = ["mlua/lua54"]
+
 [dependencies]
 ce-core.workspace = true
+serde.workspace = true
 serde_json.workspace = true
-mlua = { version = "0.12", features = ["lua53", "vendored", "send"] }
+mlua = { version = "0.12", features = ["vendored", "send"] }
+
+[dev-dependencies]
+tempfile.workspace = true

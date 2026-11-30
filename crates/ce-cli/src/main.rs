@@ -1,4 +1,5 @@
 mod benchmark;
+mod lua_backend;
 mod snapshots;
 use ce_core::*;
 use ce_lua::LuaRuntime;
@@ -19,6 +20,10 @@ use std::{
     about = "Windows process memory scanner and script host"
 )]
 struct Args {
+    #[arg(long, global = true, value_parser = ["5.3", "5.4"])]
+    lua_version: Option<String>,
+    #[arg(long, global = true, hide = true)]
+    lua_dispatched: Option<String>,
     #[arg(long)]
     pid: Option<u32>,
     #[arg(long)]
@@ -30,6 +35,8 @@ struct Args {
 }
 #[derive(Subcommand)]
 enum Action {
+    /// Show the selected Lua backend without attaching to a process.
+    Runtime,
     Snapshot {
         #[command(subcommand)]
         action: snapshots::Action,
@@ -311,6 +318,7 @@ impl Session {
         }
         match action {
             Action::Snapshot { action } => snapshots::execute(self, action),
+            Action::Runtime => Ok(ce_lua::runtime_info()),
             Action::Processes => Ok(json!(ProcessSession::list()?)),
             Action::Modules => Ok(json!(self.context()?.memory.modules()?)),
             Action::Regions => Ok(json!(self.context()?.memory.regions()?)),
@@ -637,6 +645,11 @@ fn emit(value: &Value, json_output: bool) {
 }
 fn run() -> Result<()> {
     let args = Args::parse();
+    if let Some(code) =
+        lua_backend::dispatch(args.lua_version.as_deref(), args.lua_dispatched.as_deref())?
+    {
+        std::process::exit(code);
+    }
     let interrupt = Arc::new(Mutex::new(None::<Cancellation>));
     let signal = interrupt.clone();
     ctrlc::set_handler(move || {
@@ -727,9 +740,13 @@ fn parse_command(line: &str) -> Result<SessionCommand> {
             });
         }
     };
-    if args.json || args.commands.is_some() {
+    if args.json
+        || args.commands.is_some()
+        || args.lua_version.is_some()
+        || args.lua_dispatched.is_some()
+    {
         return Err(invalid(
-            "--json and --commands are startup options; pass them when starting cer",
+            "--json, --commands and --lua-version are startup options; pass them when starting cer",
         ));
     }
     match (args.pid, args.command) {
