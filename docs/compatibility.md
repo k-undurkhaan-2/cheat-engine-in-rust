@@ -1,4 +1,4 @@
-# Phase 1 compatibility
+# Compatibility
 
 ## Cheat Tables
 
@@ -55,6 +55,7 @@ library call cannot necessarily be interrupted until it returns.
 | `createTimer(nil, enabled)` | `Interval`, `Enabled`, `OnTimer`, `destroy()`; callbacks run serially on the Lua thread. |
 | `createTimer(delay, callback)` | One-shot timer; callback receives the timer. Extra CE argument forwarding is outside the subset. |
 | `sleep`, `getTickCount`, `print` | Cooperative sleep, Windows uptime in milliseconds, and captured script logs. |
+| `cer.snapshot.capture(options)` | Shared three-mode/two-policy collector. Accepts a Lua data table or request JSON; returns output location, frame counts and completeness statistics. |
 
 Type constants are `vtByte`, `vtWord`, `vtDword`, `vtQword`, `vtSingle`,
 `vtDouble`, `vtString`, and `vtByteArray`. GUI, debugger, allocation/injection,
@@ -91,3 +92,12 @@ Native code can call operating-system APIs independently of the SDK. Process
 isolation contains ordinary worker crashes; it is not a security boundary or a
 guarantee that target writes can be undone. See the ABI ownership and lifetime
 contract in [architecture](architecture.md).
+
+V1 ABI layouts and `CER_ENTRY` remain unchanged. V2 adds `CeSnapshotSpec`,
+`CeSnapshotResult`, `CeApiV2` and `CER_ENTRY_V2` for persistent capture. Native
+exact scan handles can seed fixed exact pools; general scan handles can seed
+fixed windows. Explicit scan recipes are required for rediscovery. Both hosts
+receive target width and use the same capture implementation. The isolated host
+also receives a startup copy of CT definitions, without enabling entries or
+running scripts. Lua and C++ capture definitions are documented in
+[snapshot usage](snapshots.md). No offline script runtime is included.

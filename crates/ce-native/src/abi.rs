@@ -58,6 +58,31 @@ pub struct CeApiV1 {
     pub should_stop: unsafe extern "C" fn(*mut c_void) -> u32,
     pub log: unsafe extern "C" fn(*mut c_void, *const u8, u64) -> CeStatus,
 }
+#[repr(C)]
+pub struct CeSnapshotSpec {
+    pub struct_size: u32,
+    pub reserved: u32,
+    pub request_json: *const u8,
+    pub request_length: u64,
+    pub scan_handle: u64,
+}
+#[repr(C)]
+#[derive(Default)]
+pub struct CeSnapshotResult {
+    pub struct_size: u32,
+    pub complete: u32,
+    pub frames_written: u64,
+    pub total_frames: u64,
+    pub records: u64,
+    pub valid_records: u64,
+    pub matching_records: u64,
+}
+#[repr(C)]
+pub struct CeApiV2 {
+    pub base: CeApiV1,
+    pub snapshot_capture:
+        unsafe extern "C" fn(*mut c_void, *const CeSnapshotSpec, *mut CeSnapshotResult) -> CeStatus,
+}
 struct State {
     context: ScriptContext,
     scans: Mutex<BTreeMap<u64, ScanSession>>,
@@ -433,17 +458,88 @@ pub fn run_in_process(dll: &Path, context: ScriptContext) -> Result<i32> {
         let version: libloading::Symbol<unsafe extern "C" fn() -> u32> = library
             .get(b"ce_script_abi_version\0")
             .map_err(|e| Error::Script(e.to_string()))?;
-        if version() != ABI_VERSION {
-            return Err(Error::Script("C++ script ABI version mismatch".into()));
-        }
-        let entry: libloading::Symbol<unsafe extern "C" fn(*const CeApiV1) -> i32> = library
-            .get(b"ce_script_main\0")
-            .map_err(|e| Error::Script(e.to_string()))?;
-        let code = entry(&api);
+        let code = match version() {
+            1 => {
+                let entry: libloading::Symbol<unsafe extern "C" fn(*const CeApiV1) -> i32> =
+                    library
+                        .get(b"ce_script_main\0")
+                        .map_err(|e| Error::Script(e.to_string()))?;
+                entry(&api)
+            }
+            2 => {
+                let mut base = api;
+                base.abi_version = 2;
+                base.struct_size = std::mem::size_of::<CeApiV2>() as u32;
+                let api = CeApiV2 {
+                    base,
+                    snapshot_capture,
+                };
+                let entry: libloading::Symbol<unsafe extern "C" fn(*const CeApiV2) -> i32> =
+                    library
+                        .get(b"ce_script_main\0")
+                        .map_err(|e| Error::Script(e.to_string()))?;
+                entry(&api)
+            }
+            _ => return Err(Error::Script("C++ script ABI version mismatch".into())),
+        };
         state.context.check()?;
         if code != 0 {
             return Err(Error::Script(format!("C++ script returned {code}")));
         }
         Ok(code)
+    }
+}
+
+unsafe extern "C" fn snapshot_capture(
+    ctx: *mut c_void,
+    spec: *const CeSnapshotSpec,
+    result: *mut CeSnapshotResult,
+) -> CeStatus {
+    unsafe {
+        invoke(ctx, |state| {
+            if spec.is_null() || result.is_null() {
+                return Err(invalid("null snapshot specification or result"));
+            }
+            let spec = &*spec;
+            if spec.struct_size < std::mem::size_of::<CeSnapshotSpec>() as u32
+                || (*result).struct_size < std::mem::size_of::<CeSnapshotResult>() as u32
+                || spec.reserved != 0
+            {
+                return Err(invalid(
+                    "snapshot ABI struct size or reserved field mismatch",
+                ));
+            }
+            let request: SnapshotRequest =
+                serde_json::from_str(&string(spec.request_json, spec.request_length)?)
+                    .map_err(|e| invalid(e.to_string()))?;
+            let seed = if spec.scan_handle == 0 {
+                None
+            } else {
+                if !matches!(request.source, SnapshotSource::CurrentScan) {
+                    return Err(invalid("scan handle requires current-scan source"));
+                }
+                Some(
+                    state
+                        .scans
+                        .lock()
+                        .map_err(|_| invalid("scan lock"))?
+                        .get(&spec.scan_handle)
+                        .ok_or_else(|| invalid("unknown scan handle"))?
+                        .view()?,
+                )
+            };
+            let report =
+                capture_snapshot(&state.context, &request, seed, &SnapshotProgress::default())?;
+            *result = CeSnapshotResult {
+                struct_size: std::mem::size_of::<CeSnapshotResult>() as u32,
+                complete: u32::from(report.complete),
+                frames_written: report.frames_written,
+                total_frames: report.total_frames,
+                records: report.last.records,
+                valid_records: report.last.valid_records,
+                matching_records: report.last.matching_records,
+            };
+            Ok(report.frames_written)
+        })
     }
 }

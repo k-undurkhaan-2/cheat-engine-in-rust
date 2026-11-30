@@ -15,6 +15,7 @@ struct Bootstrap {
     handle: u64,
     dll: PathBuf,
     symbols: BTreeMap<String, u64>,
+    table_xml: String,
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct HostReport {
@@ -44,6 +45,11 @@ pub fn run_isolated(
         let bootstrap = Bootstrap {
             handle,
             dll: dll.canonicalize()?,
+            table_xml: context
+                .table
+                .lock()
+                .map_err(|_| invalid("table lock"))?
+                .to_xml()?,
             symbols: context
                 .symbols
                 .read()
@@ -105,6 +111,8 @@ pub fn host_main(report_path: &Path) -> Result<()> {
     // The parent duplicated this handle into this process before sending the bootstrap.
     let memory = Arc::new(unsafe { ProcessSession::from_owned_handle(bootstrap.handle)? });
     let context = ScriptContext::new(memory);
+    *context.table.lock().map_err(|_| invalid("table lock"))? =
+        CheatTable::parse(&bootstrap.table_xml)?;
     *context
         .symbols
         .write()

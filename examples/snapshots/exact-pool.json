@@ -1,0 +1,16 @@
+{
+  "output": "snapshots/exact.cersnap",
+  "mode": "exact-pool",
+  "sampling": "rediscover",
+  "source": {
+    "kind": "scan",
+    "value_type": "f32",
+    "query": { "mode": "exact", "value": "100", "epsilon": 0.01 },
+    "options": { "start": "0x0000000000001000", "end": "0x0000000000002000", "alignment": 4 }
+  },
+  "frames": 5,
+  "interval_ms": 100,
+  "workers": 4,
+  "memory_budget": 268435456,
+  "chunk_size": 1048576
+}

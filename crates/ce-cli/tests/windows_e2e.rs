@@ -622,3 +622,302 @@ fn cli_batch_scans_edits_saves_and_runs_both_languages() {
     assert_eq!(rows.last().unwrap()["value"], "780");
     assert_eq!(CheatTable::load(ct).unwrap().records().unwrap().len(), 1);
 }
+
+fn snapshot_rows(path: &Path) -> Vec<(u64, String, String)> {
+    let reader = SnapshotReader::open(path).unwrap();
+    reader.verify().unwrap();
+    let mut rows = Vec::new();
+    reader
+        .visit(0, &Cancellation::default(), |s| {
+            if reader.manifest.request.mode == SnapshotMode::CandidateWindows {
+                let (bytes, valid) =
+                    reader.read_window(0, s.window_start, s.window_length as usize)?;
+                let hex =
+                    |bytes: Vec<u8>| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+                rows.push((s.address, hex(bytes), hex(valid)));
+            } else {
+                rows.push((s.address, s.bytes, s.valid));
+            }
+            Ok(())
+        })
+        .unwrap();
+    rows
+}
+
+#[test]
+fn snapshot_six_modes_match_cli_lua_and_both_cpp_hosts_on_x64_and_x86() {
+    let temp = tempfile::tempdir().unwrap();
+    for (architecture, path) in targets().iter().enumerate() {
+        let target = Target::start(path);
+        let ctx = target.context();
+        let base = target.address("value");
+        for mode in [
+            SnapshotMode::ExactPool,
+            SnapshotMode::CandidateWindows,
+            SnapshotMode::MemoryRegions,
+        ] {
+            for sampling in [SamplingMode::Fixed, SamplingMode::Rediscover] {
+                let dir = temp
+                    .path()
+                    .join(format!("{architecture}-{mode:?}-{sampling:?}"));
+                std::fs::create_dir(&dir).unwrap();
+                let options = ScanOptions {
+                    start: base,
+                    end: base + 4,
+                    ..Default::default()
+                };
+                let source = if mode == SnapshotMode::MemoryRegions {
+                    SnapshotSource::Regions { options }
+                } else {
+                    SnapshotSource::Scan {
+                        value_type: ValueType::I32,
+                        query: ScanQuery::exact("123456"),
+                        options,
+                    }
+                };
+                let mut request = SnapshotRequest::new(dir.join("rust.cersnap"), mode, source);
+                request.sampling = sampling;
+                if mode == SnapshotMode::CandidateWindows {
+                    request.before = Some(8);
+                    request.after = Some(8);
+                }
+                capture_snapshot(&ctx, &request, None, &SnapshotProgress::default()).unwrap();
+                let expected = snapshot_rows(&request.output);
+                assert_eq!(expected.len(), 1);
+                request.output = dir.join("cli.cersnap");
+                let config = dir.join("config.json");
+                std::fs::write(&config, serde_json::to_vec(&request).unwrap()).unwrap();
+                let output = Command::new(env!("CARGO_BIN_EXE_cer"))
+                    .args([
+                        "--json",
+                        "--pid",
+                        &target.child.id().to_string(),
+                        "snapshot",
+                        "capture",
+                        "--config",
+                    ])
+                    .arg(&config)
+                    .output()
+                    .unwrap();
+                command_rows(&output);
+                assert_eq!(snapshot_rows(&request.output), expected);
+                request.output = dir.join("lua.cersnap");
+                let mut lua = LuaRuntime::new(ctx.clone()).unwrap();
+                lua.execute(&format!("local r=cer.snapshot.capture([==[{}]==]); assert(r.complete and r.frames_written==1)",serde_json::to_string(&request).unwrap()),"snapshot").unwrap();
+                assert_eq!(snapshot_rows(&request.output), expected);
+                request.output = dir.join("cpp.cersnap");
+                let source = dir.join("snapshot.cpp");
+                std::fs::write(&source,format!("#include \"cer.hpp\"\nint run(const CeApiV2& api){{ auto r=cer::capture_snapshot(api,R\"JSON({})JSON\"); return r.complete && r.frames_written==1 ? 0:1; }}\nCER_ENTRY_V2(run)",serde_json::to_string(&request).unwrap())).unwrap();
+                let compiled = ce_native::compile(
+                    &source,
+                    ce_native::BuildProfile::Debug,
+                    &temp.path().join("cache"),
+                )
+                .unwrap();
+                ce_native::run_in_process(&compiled.dll, ctx.clone()).unwrap();
+                assert_eq!(snapshot_rows(&request.output), expected);
+                // The same DLL runs with the same request in an independent host.
+                std::fs::rename(&request.output, dir.join("cpp-inproc.cersnap")).unwrap();
+                ce_native::run_isolated(
+                    Path::new(env!("CARGO_BIN_EXE_cer-script-host")),
+                    &compiled.dll,
+                    ctx.clone(),
+                    Duration::from_secs(30),
+                )
+                .unwrap();
+                assert_eq!(snapshot_rows(&request.output), expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn snapshot_cpp_v2_native_scan_handles_and_isolated_ct_definitions() {
+    let temp = tempfile::tempdir().unwrap();
+    let target = Target::start(Path::new(env!("CARGO_BIN_EXE_cer-test-target")));
+    let ctx = target.context();
+    ctx.table
+        .lock()
+        .unwrap()
+        .add("Snapshot value", ValueType::I32, "fixture_value", None)
+        .unwrap();
+    for mode in [SnapshotMode::ExactPool, SnapshotMode::CandidateWindows] {
+        let mut request = SnapshotRequest::new(
+            temp.path().join(format!("{mode:?}.cersnap")),
+            mode,
+            SnapshotSource::CurrentScan,
+        );
+        if mode == SnapshotMode::CandidateWindows {
+            request.before = Some(4);
+            request.after = Some(4);
+        }
+        let source = temp.path().join("handle.cpp");
+        std::fs::write(
+            &source,
+            format!(
+                r#"#include "cer.hpp"
+int run(const CeApiV2& api) {{
+  const auto& a=api.base; auto base=cer::resolve(a,"fixture_value");
+  std::string value="123456";
+  CeScanSpec s{{}}; s.value_type=5;s.mode=0;s.start=base;s.end=base+4;s.alignment=4;s.workers=1;
+  s.value=reinterpret_cast<const std::uint8_t*>(value.data());s.value_length=value.size();
+  std::uint64_t handle=0;cer::check(a.scan_begin(a.context,&s,&handle));
+  auto r=cer::capture_snapshot(api,R"JSON({})JSON",handle);
+  cer::check(a.scan_close(a.context,handle));
+  return r.records==1 && r.complete ? 0:1;
+}}
+CER_ENTRY_V2(run)"#,
+                serde_json::to_string(&request).unwrap()
+            ),
+        )
+        .unwrap();
+        let compiled = ce_native::compile(
+            &source,
+            ce_native::BuildProfile::Debug,
+            &temp.path().join("cache"),
+        )
+        .unwrap();
+        ce_native::run_isolated(
+            Path::new(env!("CARGO_BIN_EXE_cer-script-host")),
+            &compiled.dll,
+            ctx.clone(),
+            Duration::from_secs(30),
+        )
+        .unwrap();
+        assert_eq!(snapshot_rows(&request.output).len(), 1);
+    }
+    let mut request = SnapshotRequest::new(
+        temp.path().join("table.cersnap"),
+        SnapshotMode::CandidateWindows,
+        SnapshotSource::Table { ids: vec![] },
+    );
+    request.before = Some(0);
+    request.after = Some(0);
+    let source = temp.path().join("table.cpp");
+    std::fs::write(&source,format!("#include \"cer.hpp\"\nint run(const CeApiV2& a){{auto r=cer::capture_snapshot(a,R\"JSON({})JSON\");return r.records==1?0:1;}}\nCER_ENTRY_V2(run)",serde_json::to_string(&request).unwrap())).unwrap();
+    let compiled = ce_native::compile(
+        &source,
+        ce_native::BuildProfile::Debug,
+        &temp.path().join("cache"),
+    )
+    .unwrap();
+    ce_native::run_isolated(
+        Path::new(env!("CARGO_BIN_EXE_cer-script-host")),
+        &compiled.dll,
+        ctx,
+        Duration::from_secs(30),
+    )
+    .unwrap();
+    assert_eq!(snapshot_rows(&request.output)[0].0, target.address("value"));
+}
+
+#[test]
+fn snapshot_cli_preserves_scan_and_supports_offline_commands() {
+    let target = Target::start(Path::new(env!("CARGO_BIN_EXE_cer-test-target")));
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("pool.cersnap");
+    let commands = temp.path().join("commands.txt");
+    std::fs::write(&commands,format!("scan i32 123456 --start {base:X} --end {end:X}\nsnapshot capture '{dir}' --mode exact-pool\nwrite {base:X} i32 777\nsnapshot capture '{dir}' --mode exact-pool --append\nresults\n",base=target.address("value"),end=target.address("value")+4,dir=dir.display())).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_cer"))
+        .args([
+            "--json",
+            "--pid",
+            &target.child.id().to_string(),
+            "--commands",
+        ])
+        .arg(commands)
+        .output()
+        .unwrap();
+    let rows = command_rows(&output);
+    assert_eq!(rows.len(), 5);
+    let reader = SnapshotReader::open(&dir).unwrap();
+    assert_eq!(reader.manifest.frames.len(), 2);
+    for action in ["info", "verify"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_cer"))
+            .args(["--json", "snapshot", action])
+            .arg(&dir)
+            .output()
+            .unwrap();
+        command_rows(&output);
+    }
+    for format in ["csv", "jsonl"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_cer"))
+            .args(["--json", "snapshot", "export"])
+            .arg(&dir)
+            .args(["--format", format, "--output"])
+            .arg(temp.path().join(format!("out.{format}")))
+            .output()
+            .unwrap();
+        command_rows(&output);
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_cer"))
+        .args(["--json", "snapshot", "diff"])
+        .arg(&dir)
+        .arg(&dir)
+        .args(["--right-frame", "1", "--output"])
+        .arg(temp.path().join("diff.jsonl"))
+        .output()
+        .unwrap();
+    assert_eq!(command_rows(&output)[0]["stats"]["changed"], 1);
+}
+
+#[test]
+fn isolated_snapshot_crash_keeps_the_last_published_frame() {
+    let temp = tempfile::tempdir().unwrap();
+    let target = Target::start(Path::new(env!("CARGO_BIN_EXE_cer-test-target")));
+    let ctx = target.context();
+    let output = temp.path().join("crash.cersnap");
+    let mut r = SnapshotRequest::new(
+        output.clone(),
+        SnapshotMode::ExactPool,
+        SnapshotSource::Scan {
+            value_type: ValueType::I32,
+            query: ScanQuery::exact("123456"),
+            options: ScanOptions {
+                start: target.address("value"),
+                end: target.address("value") + 4,
+                ..Default::default()
+            },
+        },
+    );
+    r.frames = 2;
+    r.interval_ms = 30000;
+    let source = temp.path().join("crash.cpp");
+    std::fs::write(&source,format!(r#"#include "cer.hpp"
+#include <thread>
+#include <filesystem>
+#include <cstdlib>
+#include <chrono>
+int run(const CeApiV2& a) {{
+  std::thread monitor([]{{while(!std::filesystem::exists(R"PATH({})PATH"))std::this_thread::sleep_for(std::chrono::milliseconds(10));std::abort();}});
+  cer::capture_snapshot(a,R"JSON({})JSON"); monitor.join();return 1;
+}}
+CER_ENTRY_V2(run)"#,output.join("manifest.json").display(),serde_json::to_string(&r).unwrap())).unwrap();
+    let compiled = ce_native::compile(
+        &source,
+        ce_native::BuildProfile::Debug,
+        &temp.path().join("cache"),
+    )
+    .unwrap();
+    assert!(
+        ce_native::run_isolated(
+            Path::new(env!("CARGO_BIN_EXE_cer-script-host")),
+            &compiled.dll,
+            ctx.clone(),
+            Duration::from_secs(20)
+        )
+        .is_err()
+    );
+    let reader = SnapshotReader::open(&output).unwrap();
+    reader.verify().unwrap();
+    assert_eq!(reader.manifest.frames.len(), 1);
+    r.frames = 1;
+    r.interval_ms = 0;
+    r.append = true;
+    assert_eq!(
+        capture_snapshot(&ctx, &r, None, &SnapshotProgress::default())
+            .unwrap()
+            .total_frames,
+        2
+    );
+}

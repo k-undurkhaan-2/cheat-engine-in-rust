@@ -1,4 +1,5 @@
 mod benchmark;
+mod snapshots;
 use ce_core::*;
 use ce_lua::LuaRuntime;
 use clap::{Parser, Subcommand, error::ErrorKind};
@@ -29,6 +30,10 @@ struct Args {
 }
 #[derive(Subcommand)]
 enum Action {
+    Snapshot {
+        #[command(subcommand)]
+        action: snapshots::Action,
+    },
     Processes,
     Modules,
     Regions,
@@ -198,6 +203,7 @@ enum TableAction {
 struct Job {
     handle: JoinHandle<Result<Value>>,
     cancel: Cancellation,
+    snapshot_progress: Option<Arc<SnapshotProgress>>,
 }
 struct Session {
     context: Option<ScriptContext>,
@@ -274,6 +280,7 @@ impl Session {
         let cancel = context.cancel.clone();
         self.job = Some(Job {
             cancel,
+            snapshot_progress: None,
             handle: std::thread::spawn(move || {
                 let result = task(context.clone())?;
                 Ok(
@@ -303,6 +310,7 @@ impl Session {
             context.cancel.reset();
         }
         match action {
+            Action::Snapshot { action } => snapshots::execute(self, action),
             Action::Processes => Ok(json!(ProcessSession::list()?)),
             Action::Modules => Ok(json!(self.context()?.memory.modules()?)),
             Action::Regions => Ok(json!(self.context()?.memory.regions()?)),
@@ -482,7 +490,7 @@ impl Session {
                 })
             }
             Action::Jobs => Ok(
-                json!({"running":self.job.as_ref().is_some_and(|j|!j.handle.is_finished()),"completed":self.job.as_ref().is_some_and(|j|j.handle.is_finished())}),
+                json!({"running":self.job.as_ref().is_some_and(|j|!j.handle.is_finished()),"completed":self.job.as_ref().is_some_and(|j|j.handle.is_finished()),"snapshot":snapshots::progress(self.job.as_ref())}),
             ),
             Action::Stop => self.stop(),
             Action::Wait {

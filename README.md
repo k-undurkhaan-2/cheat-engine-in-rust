@@ -3,6 +3,9 @@
 A Windows user-mode process memory engine written in Rust. Phase 1 provides a
 64-bit CLI, memory scanning and writing, Cheat Table data support, Lua 5.3, and
 C++17 scripts that run either in the tool or in an isolated host process.
+Phase 2 adds persistent exact-result pools, candidate windows and complete memory
+ranges, each with fixed or rediscovered multi-frame sampling. CLI, Lua and C++ V2
+share the collector; offline Rust/Python readers verify, export and compare data.
 
 ## Build and verify
 
@@ -112,6 +115,11 @@ contracts, and [architecture](docs/architecture.md) for implementation details.
 The [fixture CT](examples/tables/fixture.CT) demonstrates data entries and Lua
 enable/disable behavior after registering `fixture_value` in the attached session.
 
+See [snapshot usage](docs/snapshots.md), the [versioned format](docs/snapshot-format.md),
+and [snapshot measurements](docs/snapshot-benchmark.md) for the phase-2 workflow.
+Run `python scripts/verify_snapshot_python.py` with Python 3.11+ after the Rust
+build to compare both readers against controlled x64/x86 targets.
+
 ## Performance baseline
 
 Build release binaries, then run:
@@ -139,5 +147,5 @@ timings. Normal `scan`/`next` output also includes `worker_timings`: read, match
 and snapshot wall seconds summed across workers. These overlapping times help
 locate a bottleneck and must not be added together as end-to-end or CPU time.
 
-Phase 1 excludes GUI functionality, Linux, full Auto Assembler, debugger/driver
+The current scope excludes GUI functionality, Linux, full Auto Assembler, debugger/driver
 features, and code execution inside the target process.

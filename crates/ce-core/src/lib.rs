@@ -2,6 +2,7 @@ pub mod address;
 pub mod memory;
 pub mod runtime;
 pub mod scan;
+pub mod snapshot;
 pub mod table;
 pub mod value;
 #[cfg(windows)]
@@ -11,6 +12,7 @@ pub use address::{AddressExpr, Symbols};
 pub use memory::*;
 pub use runtime::*;
 pub use scan::*;
+pub use snapshot::*;
 pub use table::*;
 pub use value::*;
 #[cfg(windows)]
