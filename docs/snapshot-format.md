@@ -32,8 +32,10 @@ ignored. Symbolic member paths, traversal and absolute member paths are rejected
 Frame metadata stores its zero-based index, mode and sampling policy, scheduled/
 actual time ranges, overrun, resource limits, scan metadata, module/region lists,
 source hash, skipped entries, statistics and a list of payload files with exact
-byte lengths and lowercase SHA-256. JSON metadata and JSONL rows are bounded at
-16 MiB. Unknown versions are rejected. Resource fields belong to each frame;
+byte lengths and lowercase SHA-256. Persisted JSON metadata and source/block
+JSONL rows are bounded at 16 MiB. Exported sample and diff rows can be larger
+because they include expanded raw bytes, validity and formatted values.
+Unknown versions are rejected. Resource fields belong to each frame;
 source selection for a fixed frame is always in frame zero.
 
 ## Binary layouts

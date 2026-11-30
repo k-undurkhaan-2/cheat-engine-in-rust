@@ -20,7 +20,10 @@ struct Memory {
 }
 impl Memory {
     fn new(width: usize) -> Arc<Self> {
-        let mut data = vec![0; 8192];
+        Self::with_size(width, 8192)
+    }
+    fn with_size(width: usize, size: usize) -> Arc<Self> {
+        let mut data = vec![0; size];
         data[64..68].copy_from_slice(&100_u32.to_le_bytes());
         Arc::new(Self {
             data: Mutex::new(data),
@@ -31,7 +34,7 @@ impl Memory {
             reads: AtomicUsize::new(0),
             change_after_read: AtomicBool::new(false),
             cancel: Mutex::new(None),
-            region_size: AtomicUsize::new(8192),
+            region_size: AtomicUsize::new(size),
         })
     }
     fn move_value(&self) {
@@ -57,7 +60,7 @@ impl MemoryAccess for Memory {
         Ok(vec![ModuleInfo {
             name: "fixture.exe".into(),
             base: 0x1000,
-            size: 8192,
+            size: self.data.lock().unwrap().len() as u64,
         }])
     }
     fn regions(&self) -> Result<Vec<MemoryRegion>> {
@@ -78,7 +81,7 @@ impl MemoryAccess for Memory {
         let offset = address
             .checked_sub(0x1000)
             .ok_or_else(|| invalid("outside fixture"))? as usize;
-        if offset + buffer.len() > 8192 {
+        if offset + buffer.len() > self.data.lock().unwrap().len() {
             return Err(invalid("outside fixture"));
         }
         let n = if self.hole.load(Ordering::Relaxed) {
@@ -457,6 +460,88 @@ fn epsilon_and_signed_zero_samples_keep_actual_representations() {
 }
 
 #[test]
+fn large_candidate_samples_remain_diffable() {
+    for (ty, width, chunk) in [
+        ("bytes", 3 * 1024 * 1024, 4 * 1024 * 1024),
+        ("utf8", 3 * 1024 * 1024, 4 * 1024 * 1024),
+        ("utf16", 3 * 1024 * 1024, 4 * 1024 * 1024),
+        ("bytes", 16 * 1024 * 1024, 16 * 1024 * 1024),
+    ] {
+        check_large_candidate_diff(ty, width, chunk);
+    }
+}
+
+fn check_large_candidate_diff(ty: &str, width: usize, chunk: usize) {
+    let temp = tempfile::tempdir().unwrap();
+    let memory = Memory::with_size(8, width);
+    {
+        let mut data = memory.data.lock().unwrap();
+        data.fill(1);
+        if ty == "utf16" {
+            for pair in data.as_chunks_mut::<2>().0 {
+                pair[1] = 0;
+            }
+        }
+    }
+    let ctx = ScriptContext::new(memory.clone());
+    let addresses = temp.path().join("addresses.jsonl");
+    std::fs::write(
+        &addresses,
+        format!(
+            "{{\"address\":\"0x1000\",\"value_type\":\"{ty}\",\"length\":{width},\"id\":\"z-large\"}}\n\
+             {{\"address\":\"0x1008\",\"value_type\":\"u8\",\"id\":\"a-small\"}}\n"
+        ),
+    )
+    .unwrap();
+    let mut r = request(
+        &temp.path().join("large.cersnap"),
+        SnapshotMode::CandidateWindows,
+        SamplingMode::Fixed,
+    );
+    r.source = SnapshotSource::Addresses { path: addresses };
+    r.before = Some(0);
+    r.after = Some(0);
+    r.chunk_size = chunk;
+    assert!(capture(&ctx, &r).complete);
+    let reader = SnapshotReader::open(&r.output).unwrap();
+    reader.verify().unwrap();
+    let stats = diff_snapshots(
+        &reader,
+        0,
+        &reader,
+        0,
+        &mut std::io::sink(),
+        &Cancellation::default(),
+    )
+    .unwrap();
+    assert_eq!(stats.unchanged, 2);
+    assert_eq!(stats.changed, 0);
+    // Exercise serialized change events as well as the no-output self diff.
+    // The smaller fixture keeps the test's output parser memory bounded.
+    if ty == "bytes" && width == 3 * 1024 * 1024 {
+        memory.data.lock().unwrap()[width - 1] = 2;
+        r.append = true;
+        capture(&ctx, &r);
+        let reader = SnapshotReader::open(&r.output).unwrap();
+        let mut output = Vec::new();
+        let stats = diff_snapshots(&reader, 0, &reader, 1, &mut output, &ctx.cancel).unwrap();
+        assert_eq!((stats.changed, stats.unchanged), (1, 1));
+        let event: serde_json::Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(event["kind"], "changed");
+        assert_eq!(event["changes"], serde_json::json!(["value", "window"]));
+        assert!(event["before"]["bytes"].as_str().unwrap().ends_with("01"));
+        assert!(event["after"]["bytes"].as_str().unwrap().ends_with("02"));
+        assert!(event["before"]["value"].as_str().unwrap().ends_with("01"));
+        assert!(event["after"]["value"].as_str().unwrap().ends_with("02"));
+        assert_eq!(event["before"]["source"]["key"], "file:z-large");
+        assert_eq!(
+            event["before"]["valid"].as_str().unwrap(),
+            "01".repeat(width)
+        );
+    }
+}
+
+#[test]
 fn serial_multiframe_schedule_and_cancellation_preserve_published_frames() {
     let temp = tempfile::tempdir().unwrap();
     let m = Memory::new(8);
@@ -477,24 +562,35 @@ fn serial_multiframe_schedule_and_cancellation_preserve_published_frames() {
     assert_eq!(second.scheduled_us - first.scheduled_us, 20000);
     assert!(second.started_us >= first.finished_us);
     r.append = true;
-    r.interval_ms = 5000;
+    r.interval_ms = 60000;
     let cancel = ctx.cancel.clone();
-    let output = r.output.clone();
+    let progress = Arc::new(SnapshotProgress::default());
+    let published = progress.clone();
     let trigger = std::thread::spawn(move || {
-        for _ in 0..500 {
-            if SnapshotReader::open(&output).is_ok_and(|r| r.manifest.frames.len() == 3) {
-                cancel.cancel();
-                return;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while std::time::Instant::now() < deadline {
+            if cancel.is_cancelled() {
+                return false;
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            // Capture increments this only after the manifest is published.
+            // Do not poll/open the manifest while Windows is replacing it.
+            if published.frames.load(Ordering::Relaxed) == 1 {
+                cancel.cancel();
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        panic!("third frame was not published");
+        cancel.cancel();
+        false
     });
-    assert!(matches!(
-        capture_snapshot(&ctx, &r, None, &SnapshotProgress::default()),
-        Err(Error::Cancelled)
-    ));
-    trigger.join().unwrap();
+    let result = capture_snapshot(&ctx, &r, None, &progress);
+    if !matches!(result, Err(Error::Cancelled)) {
+        ctx.cancel.cancel();
+    }
+    let triggered = trigger.join().unwrap();
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+    assert!(triggered, "third frame was not published");
+    assert_eq!(progress.frames.load(Ordering::Relaxed), 1);
     assert_eq!(
         SnapshotReader::open(&r.output)
             .unwrap()

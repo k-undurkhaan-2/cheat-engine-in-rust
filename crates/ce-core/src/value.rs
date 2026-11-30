@@ -125,11 +125,18 @@ impl ValueType {
             )
             .trim_end_matches('\0')
             .into(),
-            Self::Bytes => bytes
-                .iter()
-                .map(|v| format!("{v:02X}"))
-                .collect::<Vec<_>>()
-                .join(" "),
+            Self::Bytes => {
+                const HEX: &[u8] = b"0123456789ABCDEF";
+                let mut text = String::with_capacity(bytes.len().saturating_mul(3));
+                for &byte in bytes {
+                    if !text.is_empty() {
+                        text.push(' ');
+                    }
+                    text.push(HEX[(byte >> 4) as usize] as char);
+                    text.push(HEX[(byte & 15) as usize] as char);
+                }
+                text
+            }
         }
     }
     pub fn compare(self, left: &[u8], right: &[u8], epsilon: f64) -> Option<Ordering> {
