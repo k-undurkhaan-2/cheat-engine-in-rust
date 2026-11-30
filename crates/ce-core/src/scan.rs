@@ -947,33 +947,39 @@ fn process_block(
     }
     let snapshot_read_seconds = snapshot_started.elapsed().as_secs_f64();
     let match_started = Instant::now();
-    // Select suffix filtering once per block, so the default path has no new
-    // per-candidate branch when the optional filter is unused.
-    let matches = if suffix.is_some() {
-        match_block::<true>(
-            block,
-            previous.is_some(),
-            predicate,
-            ty,
-            alignment,
-            suffix,
-            all_read,
-            cancel,
-            b,
-        )?
-    } else {
-        match_block::<false>(
-            block,
-            previous.is_some(),
-            predicate,
-            ty,
-            alignment,
-            suffix,
-            all_read,
-            cancel,
-            b,
-        )?
+    // Select optional filtering and native exact matching once per block.
+    // The common exact loop need not dispatch rounding or scan modes per value.
+    let native_exact = predicate.query.mode == ScanMode::Exact
+        && predicate.float.is_none()
+        && predicate.pattern.is_none();
+    type BlockMatcher = fn(
+        &Block,
+        bool,
+        &Predicate,
+        ValueType,
+        usize,
+        Option<AddressSuffix>,
+        bool,
+        &Cancellation,
+        &mut Buffers,
+    ) -> Result<u64>;
+    let matcher: BlockMatcher = match (suffix.is_some(), native_exact) {
+        (true, true) => match_block::<true, true>,
+        (true, false) => match_block::<true, false>,
+        (false, true) => match_block::<false, true>,
+        (false, false) => match_block::<false, false>,
     };
+    let matches = matcher(
+        block,
+        previous.is_some(),
+        predicate,
+        ty,
+        alignment,
+        suffix,
+        all_read,
+        cancel,
+        b,
+    )?;
     let match_seconds = match_started.elapsed().as_secs_f64();
     let snapshot_started = Instant::now();
     let (storage, snapshot_bytes, location) = save_snapshot(writer, predicate.width, matches, b)?;
@@ -999,7 +1005,7 @@ fn process_block(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn match_block<const FILTER_SUFFIX: bool>(
+fn match_block<const FILTER_SUFFIX: bool, const NATIVE_EXACT: bool>(
     block: &Block,
     previous: bool,
     predicate: &Predicate,
@@ -1028,12 +1034,21 @@ fn match_block<const FILTER_SUFFIX: bool>(
         if !all_read && b.valid[i..i + predicate.width].contains(&0) {
             continue;
         }
-        let old = if previous {
-            &b.old[i..i + predicate.width]
+        let accepted = if NATIVE_EXACT {
+            ty.compare(
+                &b.data[i..i + predicate.width],
+                &predicate.low,
+                predicate.query.epsilon,
+            ) == Some(Ordering::Equal)
         } else {
-            &[]
+            let old = if previous {
+                &b.old[i..i + predicate.width]
+            } else {
+                &[]
+            };
+            predicate.matches(ty, &b.data[i..i + predicate.width], old)
         };
-        if predicate.matches(ty, &b.data[i..i + predicate.width], old) {
+        if accepted {
             set_bit(&mut b.mask, i);
             matches += 1;
         }
