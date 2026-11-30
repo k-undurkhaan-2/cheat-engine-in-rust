@@ -1,4 +1,6 @@
 use ce_core::*;
+#[path = "abi_v3.rs"]
+mod v3;
 use std::{
     collections::BTreeMap,
     ffi::c_void,
@@ -9,6 +11,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
+pub use v3::*;
 
 pub const ABI_VERSION: u32 = 1;
 #[repr(C)]
@@ -84,6 +87,7 @@ pub struct CeApiV2 {
         unsafe extern "C" fn(*mut c_void, *const CeSnapshotSpec, *mut CeSnapshotResult) -> CeStatus,
 }
 struct State {
+    responses: Mutex<BTreeMap<u64, Vec<u8>>>,
     context: ScriptContext,
     scans: Mutex<BTreeMap<u64, ScanSession>>,
     next: AtomicU64,
@@ -293,6 +297,7 @@ unsafe fn query(spec: &CeScanSpec) -> Result<ScanQuery> {
             Some(unsafe { string(spec.upper, spec.upper_length)? })
         },
         epsilon: spec.epsilon,
+        rounding: FloatMatchMode::Native,
     })
 }
 unsafe extern "C" fn scan_begin(
@@ -427,7 +432,17 @@ unsafe extern "C" fn log(ctx: *mut c_void, text: *const u8, length: u64) -> CeSt
 
 pub fn run_in_process(dll: &Path, context: ScriptContext) -> Result<i32> {
     context.check()?;
+    let table = context
+        .table
+        .lock()
+        .map_err(|_| invalid("table lock"))?
+        .clone();
+    let context = ScriptContext {
+        table: std::sync::Arc::new(Mutex::new(table)),
+        ..context
+    };
     let mut state = State {
+        responses: Mutex::default(),
         context,
         scans: Mutex::default(),
         next: AtomicU64::new(1),
@@ -475,6 +490,26 @@ pub fn run_in_process(dll: &Path, context: ScriptContext) -> Result<i32> {
                     snapshot_capture,
                 };
                 let entry: libloading::Symbol<unsafe extern "C" fn(*const CeApiV2) -> i32> =
+                    library
+                        .get(b"ce_script_main\0")
+                        .map_err(|e| Error::Script(e.to_string()))?;
+                entry(&api)
+            }
+            3 => {
+                let mut base = api;
+                base.abi_version = 3;
+                base.struct_size = std::mem::size_of::<CeApiV3>() as u32;
+                let api = CeApiV3 {
+                    base: CeApiV2 {
+                        base,
+                        snapshot_capture,
+                    },
+                    control: v3::control,
+                    response_read: v3::response_read,
+                    response_close: v3::response_close,
+                    scan_raw_page: v3::scan_raw_page,
+                };
+                let entry: libloading::Symbol<unsafe extern "C" fn(*const CeApiV3) -> i32> =
                     library
                         .get(b"ce_script_main\0")
                         .map_err(|e| Error::Script(e.to_string()))?;

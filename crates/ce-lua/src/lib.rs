@@ -1,5 +1,8 @@
 mod objects;
+mod pointers;
+mod scans;
 mod snapshots;
+mod table_api;
 mod version;
 pub use version::*;
 #[cfg(all(test, windows))]
@@ -39,6 +42,7 @@ fn value_text(value: Value) -> mlua::Result<String> {
 }
 
 pub struct LuaRuntime {
+    scans: scans::Registry,
     lua: Lua,
     context: ScriptContext,
     timers: Arc<Mutex<Vec<Timer>>>,
@@ -46,6 +50,7 @@ pub struct LuaRuntime {
 impl LuaRuntime {
     pub fn new(context: ScriptContext) -> Result<Self> {
         let runtime = Self {
+            scans: Arc::default(),
             lua: Lua::new(),
             context,
             timers: Arc::default(),
@@ -58,6 +63,9 @@ impl LuaRuntime {
     fn register(&self) -> mlua::Result<()> {
         let lua = &self.lua;
         snapshots::register(lua, self.context.clone())?;
+        scans::register(lua, self.context.clone(), self.scans.clone())?;
+        pointers::register(lua, self.context.clone())?;
+        table_api::register(lua, self.context.clone())?;
         let cer: mlua::Table = lua.globals().get("cer")?;
         cer.set(
             "runtime",
@@ -548,6 +556,7 @@ impl ScriptRuntime for LuaRuntime {
         if result.is_err() {
             self.clear_timers();
         }
+        scans::cleanup(&self.scans, false);
         result.map_err(|e| {
             if self.context.cancel.is_cancelled() {
                 Error::Cancelled
@@ -560,6 +569,11 @@ impl ScriptRuntime for LuaRuntime {
     }
 }
 impl LuaRuntime {
+    pub fn table_batch(&mut self, request: &TableBatchRequest) -> Result<TableBatchReport> {
+        let report = table_api::batch(&self.lua, &self.context, request)?;
+        self.execute("", "CT batch timers")?;
+        Ok(report)
+    }
     fn clear_timers(&self) {
         if let Ok(mut timers) = self.timers.lock() {
             for timer in timers.drain(..) {
@@ -573,6 +587,7 @@ impl LuaRuntime {
 }
 impl Drop for LuaRuntime {
     fn drop(&mut self) {
+        scans::cleanup(&self.scans, true);
         self.clear_timers();
     }
 }

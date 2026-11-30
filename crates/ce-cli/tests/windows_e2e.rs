@@ -10,6 +10,183 @@ use std::{
     time::Duration,
 };
 
+#[test]
+fn phase3_cpp_abi_runs_with_both_hosts_and_target_widths() {
+    let cache = tempfile::tempdir().unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/cpp/phase3_probe.cpp");
+    let compiled =
+        ce_native::compile(&source, ce_native::BuildProfile::Debug, cache.path()).unwrap();
+    for path in targets() {
+        let target = Target::start(&path);
+        let context = target.context();
+        context
+            .symbols
+            .write()
+            .unwrap()
+            .insert("fixture_pointer".into(), target.address("pointer_base"));
+        ce_native::run_in_process(&compiled.dll, context.clone()).unwrap();
+        ce_native::run_isolated(
+            Path::new(env!("CARGO_BIN_EXE_cer-script-host")),
+            &compiled.dll,
+            context,
+            Duration::from_secs(20),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn runtime_selection_is_visible_and_cannot_change_mid_session() {
+    let output = Command::new(env!("CARGO_BIN_EXE_cer"))
+        .args(["--json", "runtime"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let info: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(info["lua_version"], ce_lua::LUA_VERSION);
+    let output = interactive_commands("--lua-version 5.4 runtime\nruntime\nquit\n", true);
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("startup options"));
+    assert!(text.contains(ce_lua::LUA_VERSION));
+}
+
+struct PointerFixtureMemory {
+    process: Arc<ProcessSession>,
+    slots: Vec<u64>,
+}
+impl MemoryAccess for PointerFixtureMemory {
+    fn pid(&self) -> u32 {
+        self.process.pid()
+    }
+    fn creation_time(&self) -> Result<u64> {
+        self.process.creation_time()
+    }
+    fn pointer_width(&self) -> usize {
+        self.process.pointer_width()
+    }
+    fn is_alive(&self) -> bool {
+        self.process.is_alive()
+    }
+    fn modules(&self) -> Result<Vec<ModuleInfo>> {
+        self.process.modules()
+    }
+    fn regions(&self) -> Result<Vec<MemoryRegion>> {
+        Ok(self
+            .slots
+            .iter()
+            .map(|&base| MemoryRegion {
+                base,
+                size: self.pointer_width() as u64,
+                readable: true,
+                writable: true,
+                executable: false,
+                copy_on_write: Some(false),
+                kind: RegionKind::Private,
+            })
+            .collect())
+    }
+    fn read_into(&self, address: u64, bytes: &mut [u8]) -> Result<usize> {
+        self.process.read_into(address, bytes)
+    }
+    fn write(&self, address: u64, bytes: &[u8]) -> Result<usize> {
+        self.process.write(address, bytes)
+    }
+}
+
+#[test]
+fn real_pointer_chains_survive_target_restart_and_export_to_ct() {
+    for executable in targets() {
+        let temp = tempfile::tempdir().unwrap();
+        let capture = |target: &Target, name: &str| {
+            let process = Arc::new(ProcessSession::open(target.child.id()).unwrap());
+            let mut slots = vec![
+                target.address("pointer_base"),
+                target.address("module_pointer_base"),
+                read_pointer(&*process, target.address("pointer_base")).unwrap(),
+            ];
+            slots.sort_unstable();
+            PointerMap::capture(
+                &PointerFixtureMemory { process, slots },
+                &PointerMapRequest {
+                    output: temp.path().join(name),
+                    ..Default::default()
+                },
+                &Cancellation::default(),
+                &PointerProgress::default(),
+            )
+            .unwrap()
+        };
+        let old_target = Target::start(&executable);
+        let old_map = capture(&old_target, "before.cerptrmap");
+        let mut request = PointerScanRequest {
+            output: temp.path().join("before.cerptr"),
+            target: old_target.address("value"),
+            max_depth: 2,
+            max_offset: 0,
+            ..Default::default()
+        };
+        let old_results = scan_pointers(
+            &old_map,
+            &request,
+            &Cancellation::default(),
+            &PointerProgress::default(),
+        )
+        .unwrap();
+        assert_eq!(old_results.info.report.records, 3);
+        drop(old_target);
+        let new_target = Target::start(&executable);
+        let new_map = capture(&new_target, "after.cerptrmap");
+        request.output = temp.path().join("after.cerptr");
+        request.target = new_target.address("value");
+        let results = rescan_pointers(
+            &old_results,
+            &new_map,
+            &request,
+            &Cancellation::default(),
+            &PointerProgress::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            results.info.report.matched,
+            1,
+            "rows: {:?}; new modules: {:?}",
+            results.page(0, 10).unwrap(),
+            new_map.info.modules
+        );
+        assert_eq!(results.info.report.unconfirmed, 2);
+        let row = results
+            .page(0, 10)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.status == PointerStatus::Matched)
+            .unwrap();
+        let mut table = CheatTable::default();
+        let id = row
+            .path
+            .add_to_table(&mut table, "Relocated value", ValueType::I32, None)
+            .unwrap();
+        let path = temp.path().join("pointer.ct");
+        table.save(&path).unwrap();
+        let context = new_target.context();
+        *context.table.lock().unwrap() = CheatTable::load(&path).unwrap();
+        assert_eq!(context.read_record(id).unwrap(), "123456");
+        context.write_record(id, "765432", true).unwrap();
+        assert_eq!(value(&context), 765432);
+        context.set_active(id, true).unwrap();
+        write_exact(
+            &*context.memory,
+            new_target.address("value"),
+            &654321_i32.to_le_bytes(),
+            true,
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(value(&context), 765432);
+        context.set_active(id, false).unwrap();
+    }
+}
+
 struct Target {
     child: Child,
     input: ChildStdin,

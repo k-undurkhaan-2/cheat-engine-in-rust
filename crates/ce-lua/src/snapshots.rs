@@ -3,7 +3,7 @@ use ce_core::*;
 use mlua::{Lua, Value};
 use serde_json::{Map, Value as Json};
 
-fn to_json(value: Value, depth: usize) -> mlua::Result<Json> {
+pub(crate) fn to_json(value: Value, depth: usize) -> mlua::Result<Json> {
     if depth > 32 {
         return Err(lua_error("snapshot configuration nesting exceeds 32"));
     }
@@ -51,7 +51,7 @@ fn to_json(value: Value, depth: usize) -> mlua::Result<Json> {
         _ => return Err(lua_error("snapshot options must contain only data")),
     })
 }
-fn to_lua(lua: &Lua, value: Json) -> mlua::Result<Value> {
+pub(crate) fn to_lua(lua: &Lua, value: Json) -> mlua::Result<Value> {
     Ok(match value {
         Json::Null => Value::Nil,
         Json::Bool(v) => Value::Boolean(v),
