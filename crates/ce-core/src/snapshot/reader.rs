@@ -647,6 +647,76 @@ fn sample_values_differ(a: &SnapshotSample, b: &SnapshotSample) -> bool {
             .any(|(((a, b), av), bv)| av == b"01" && bv == b"01" && a != b)
 }
 
+struct SampleWriter {
+    data: BufWriter<File>,
+    position: u64,
+}
+impl Write for SampleWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let written = self.data.write(bytes)?;
+        self.position += written as u64;
+        Ok(written)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.data.flush()
+    }
+}
+
+struct SortedSamples {
+    index: BufReader<File>,
+    data: BufReader<File>,
+    size: u64,
+    last: Option<String>,
+}
+impl SortedSamples {
+    fn open(directory: &Path, name: &str) -> Result<Self> {
+        let data = File::open(directory.join(format!("{name}.samples")))?;
+        Ok(Self {
+            size: data.metadata()?.len(),
+            data: BufReader::new(data),
+            index: BufReader::new(File::open(directory.join(name))?),
+            last: None,
+        })
+    }
+    fn next(&mut self) -> Result<Option<SnapshotSample>> {
+        let Some(row) = sort::SampleRef::read(&mut self.index)? else {
+            return Ok(None);
+        };
+        if self.last.as_ref() == Some(&row.key) {
+            return Err(invalid("diff requires unique source IDs"));
+        }
+        if row.length == 0
+            || row
+                .offset
+                .checked_add(row.length)
+                .is_none_or(|end| end > self.size)
+        {
+            return Err(invalid("diff sample outside spool bounds"));
+        }
+        self.data.seek(SeekFrom::Start(row.offset))?;
+        // Length framing bounds the parser without applying a metadata-only
+        // JSONL limit to the sample's expanded bytes and formatted value.
+        let sample: SnapshotSample =
+            serde_json::from_reader((&mut self.data).take(row.length)).map_err(json_error)?;
+        if sample.key != row.key {
+            return Err(invalid("diff sample key mismatch"));
+        }
+        self.last = Some(row.key);
+        Ok(Some(sample))
+    }
+}
+
+#[derive(serde::Serialize)]
+struct SampleChange<'a> {
+    kind: &'static str,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    changes: Vec<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    before: Option<&'a SnapshotSample>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    after: Option<&'a SnapshotSample>,
+}
+
 pub fn diff_snapshots(
     left: &SnapshotReader,
     left_frame: u64,
@@ -670,8 +740,12 @@ pub fn diff_snapshots(
         ("left", left, left_frame, &lm),
         ("right", right, right_frame, &rm),
     ] {
-        let input = temp.path().join(format!("{name}.jsonl"));
-        let mut w = BufWriter::new(File::create(&input)?);
+        let input = temp.path().join(format!("{name}.index"));
+        let mut index_writer = BufWriter::new(File::create(&input)?);
+        let mut w = SampleWriter {
+            data: BufWriter::new(File::create(temp.path().join(format!("{name}.samples")))?),
+            position: 0,
+        };
         visit_impl(
             &reader.directory(index)?,
             &reader.selection_directory(index)?,
@@ -679,33 +753,26 @@ pub fn diff_snapshots(
             cancel,
             true,
             |s| {
+                let offset = w.position;
                 serde_json::to_writer(&mut w, &s).map_err(json_error)?;
-                w.write_all(b"\n")?;
-                Ok(())
+                sort::SampleRef {
+                    key: s.key,
+                    offset,
+                    length: w.position - offset,
+                }
+                .write(&mut index_writer)
             },
         )?;
         w.flush()?;
+        index_writer.flush()?;
         drop(w);
-        sort::sort_samples(&input, &temp.path().join(name), cancel)?;
+        drop(index_writer);
+        sort::sort_sample_refs(&input, &temp.path().join(name), cancel)?;
     }
-    let mut l = BufReader::new(File::open(temp.path().join("left"))?);
-    let mut r = BufReader::new(File::open(temp.path().join("right"))?);
-    fn next(r: &mut BufReader<File>, last: &mut Option<String>) -> Result<Option<SnapshotSample>> {
-        let row = sort::line(r)?
-            .map(|s| serde_json::from_str::<SnapshotSample>(&s).map_err(json_error))
-            .transpose()?;
-        if let Some(row) = &row {
-            if last.as_ref() == Some(&row.key) {
-                return Err(invalid("diff requires unique source IDs"));
-            }
-            *last = Some(row.key.clone());
-        }
-        Ok(row)
-    }
-    let mut lk = None;
-    let mut rk = None;
-    let mut a = next(&mut l, &mut lk)?;
-    let mut b = next(&mut r, &mut rk)?;
+    let mut l = SortedSamples::open(temp.path(), "left")?;
+    let mut r = SortedSamples::open(temp.path(), "right")?;
+    let mut a = l.next()?;
+    let mut b = r.next()?;
     let mut stats = SnapshotDiffStats {
         unit: "records".into(),
         same_process: left.manifest.identity == right.manifest.identity,
@@ -720,8 +787,6 @@ pub fn diff_snapshots(
         };
         let event = match ordering {
             std::cmp::Ordering::Less => {
-                let old = a.take().unwrap();
-                a = next(&mut l, &mut lk)?;
                 let kind = if rm.stats.discovery_complete {
                     stats.removed += 1;
                     "removed"
@@ -729,11 +794,14 @@ pub fn diff_snapshots(
                     stats.unconfirmed += 1;
                     "unconfirmed"
                 };
-                Some(serde_json::json!({"kind":kind,"before":old}))
+                Some(SampleChange {
+                    kind,
+                    changes: Vec::new(),
+                    before: a.as_ref(),
+                    after: None,
+                })
             }
             std::cmp::Ordering::Greater => {
-                let new = b.take().unwrap();
-                b = next(&mut r, &mut rk)?;
                 let kind = if lm.stats.discovery_complete {
                     stats.added += 1;
                     "added"
@@ -741,18 +809,21 @@ pub fn diff_snapshots(
                     stats.unconfirmed += 1;
                     "newly-observed"
                 };
-                Some(serde_json::json!({"kind":kind,"after":new}))
+                Some(SampleChange {
+                    kind,
+                    changes: Vec::new(),
+                    before: None,
+                    after: b.as_ref(),
+                })
             }
             std::cmp::Ordering::Equal => {
-                let old = a.take().unwrap();
-                let new = b.take().unwrap();
-                a = next(&mut l, &mut lk)?;
-                b = next(&mut r, &mut rk)?;
+                let old = a.as_ref().unwrap();
+                let new = b.as_ref().unwrap();
                 let mut changes = Vec::new();
                 if old.address != new.address {
                     changes.push("address");
                 }
-                if sample_values_differ(&old, &new) {
+                if sample_values_differ(old, new) {
                     changes.push("value");
                 }
                 if old.valid != new.valid
@@ -775,15 +846,27 @@ pub fn diff_snapshots(
                     None
                 } else {
                     stats.changed += 1;
-                    Some(
-                        serde_json::json!({"kind":"changed","changes":changes,"before":old,"after":new}),
-                    )
+                    Some(SampleChange {
+                        kind: "changed",
+                        changes,
+                        before: Some(old),
+                        after: Some(new),
+                    })
                 }
             }
         };
         if let Some(event) = event {
             serde_json::to_writer(&mut *writer, &event).map_err(json_error)?;
             writer.write_all(b"\n")?;
+        }
+        // Emit by reference, then release consumed payloads before loading more.
+        if ordering != std::cmp::Ordering::Greater {
+            drop(a.take());
+            a = l.next()?;
+        }
+        if ordering != std::cmp::Ordering::Less {
+            drop(b.take());
+            b = r.next()?;
         }
     }
     Ok(stats)
@@ -923,4 +1006,60 @@ fn diff_regions(
         }
     }
     Ok(stats)
+}
+
+#[cfg(test)]
+mod diff_spool_tests {
+    use super::*;
+
+    #[test]
+    fn sample_spool_rejects_bad_bounds_keys_and_duplicate_ids() {
+        let temp = tempfile::tempdir().unwrap();
+        let payload = br#"{"key":"a","address":"0x1000","value_type":"u8","bytes":"01","valid":"01","value":"1","matches":null,"source":{},"window_start":"0x1000","window_length":1,"window_validity_sha256":null}"#;
+        std::fs::write(temp.path().join("test.samples"), payload).unwrap();
+        let length = payload.len() as u64;
+        for (key, offset, size) in [
+            ("a", 0, 0),
+            ("a", 0, length + 1),
+            ("a", u64::MAX, 1),
+            ("a", 0, length - 1),
+            ("wrong-key", 0, length),
+        ] {
+            let mut index = File::create(temp.path().join("test")).unwrap();
+            sort::SampleRef {
+                key: key.into(),
+                offset,
+                length: size,
+            }
+            .write(&mut index)
+            .unwrap();
+            drop(index);
+            assert!(
+                SortedSamples::open(temp.path(), "test")
+                    .unwrap()
+                    .next()
+                    .is_err()
+            );
+        }
+        let mut index = File::create(temp.path().join("test")).unwrap();
+        for _ in 0..2 {
+            sort::SampleRef {
+                key: "a".into(),
+                offset: 0,
+                length,
+            }
+            .write(&mut index)
+            .unwrap();
+        }
+        drop(index);
+        let mut sorted = SortedSamples::open(temp.path(), "test").unwrap();
+        assert_eq!(sorted.next().unwrap().unwrap().bytes, "01");
+        assert!(
+            sorted
+                .next()
+                .unwrap_err()
+                .to_string()
+                .contains("unique source IDs")
+        );
+    }
 }

@@ -88,8 +88,11 @@ in exports, rather than the packed on-disk bitmap. Invalid bytes are placeholder
 and must not be interpreted as numerical zero. Export output must be outside the
 source dataset and is atomically replaced only after successful completion.
 
-Diff joins stable source keys using bounded external sorting. It reports set
-additions/removals, values, validity, match states, window changes and CT address
+Diff joins stable source keys using bounded external sorting. The sorter stores
+keys and payload offsets separately from length-delimited sample JSON, so large
+values remain diffable even when their expanded JSON exceeds the 16 MiB metadata
+row limit. Sample payloads are loaded only for the current comparison. It reports
+set additions/removals, values, validity, match states, window changes and CT address
 moves. A missing candidate in an incomplete discovery is `unconfirmed`;
 an address absent from an incomplete earlier frame is `newly-observed`.
 Region comparisons align absolute byte addresses across different block/range
