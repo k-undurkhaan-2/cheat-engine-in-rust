@@ -400,13 +400,22 @@ impl Predicate {
             float: super::scan_float::FloatMatcher::new(ty, query)?,
         })
     }
+    #[inline(always)]
     pub(crate) fn matches(&self, ty: ValueType, current: &[u8], previous: &[u8]) -> bool {
+        // These modes have the same representation semantics for every float
+        // policy. Keep their hot path independent of the larger value matcher.
+        match self.query.mode {
+            ScanMode::Unknown => return true,
+            ScanMode::Changed => return current != previous,
+            ScanMode::Unchanged => return current == previous,
+            _ => {}
+        }
         let compare = |a, b| ty.compare(a, b, self.query.epsilon);
         if let Some(float) = &self.float {
             return float.matches(ty, &self.query, current, previous, &self.low, &self.high);
         }
         match self.query.mode {
-            ScanMode::Unknown => true,
+            ScanMode::Unknown | ScanMode::Changed | ScanMode::Unchanged => unreachable!(),
             ScanMode::Exact => self.pattern.as_ref().map_or_else(
                 || compare(current, &self.low) == Some(Ordering::Equal),
                 |p| p.matches(current),
@@ -420,9 +429,6 @@ impl Predicate {
                     Some(Ordering::Less | Ordering::Equal)
                 )
             }
-            // Change tracking compares stored representations, making NaN and signed zero deterministic.
-            ScanMode::Changed => current != previous,
-            ScanMode::Unchanged => current == previous,
             ScanMode::Increased => compare(current, previous) == Some(Ordering::Greater),
             ScanMode::Decreased => compare(current, previous) == Some(Ordering::Less),
             ScanMode::GreaterThan => compare(current, &self.low) == Some(Ordering::Greater),
@@ -941,34 +947,33 @@ fn process_block(
     }
     let snapshot_read_seconds = snapshot_started.elapsed().as_secs_f64();
     let match_started = Instant::now();
-    let mut matches = 0;
-    let first_offset = (alignment as u64 - block.base % alignment as u64) % alignment as u64;
-    for (ordinal, i) in (first_offset as usize..block.body)
-        .step_by(alignment)
-        .enumerate()
-    {
-        if ordinal % 16384 == 0 {
-            cancel.check()?;
-        }
-        if i + predicate.width > block.read_len || (previous.is_some() && !bit(&b.old_mask, i)) {
-            continue;
-        }
-        if suffix.is_some_and(|suffix| !suffix.matches(block.base + i as u64)) {
-            continue;
-        }
-        if !all_read && b.valid[i..i + predicate.width].contains(&0) {
-            continue;
-        }
-        let old = if previous.is_some() {
-            &b.old[i..i + predicate.width]
-        } else {
-            &[]
-        };
-        if predicate.matches(ty, &b.data[i..i + predicate.width], old) {
-            set_bit(&mut b.mask, i);
-            matches += 1;
-        }
-    }
+    // Select suffix filtering once per block, so the default path has no new
+    // per-candidate branch when the optional filter is unused.
+    let matches = if suffix.is_some() {
+        match_block::<true>(
+            block,
+            previous.is_some(),
+            predicate,
+            ty,
+            alignment,
+            suffix,
+            all_read,
+            cancel,
+            b,
+        )?
+    } else {
+        match_block::<false>(
+            block,
+            previous.is_some(),
+            predicate,
+            ty,
+            alignment,
+            suffix,
+            all_read,
+            cancel,
+            b,
+        )?
+    };
     let match_seconds = match_started.elapsed().as_secs_f64();
     let snapshot_started = Instant::now();
     let (storage, snapshot_bytes, location) = save_snapshot(writer, predicate.width, matches, b)?;
@@ -991,4 +996,47 @@ fn process_block(
         },
         ..block.clone()
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn match_block<const FILTER_SUFFIX: bool>(
+    block: &Block,
+    previous: bool,
+    predicate: &Predicate,
+    ty: ValueType,
+    alignment: usize,
+    suffix: Option<AddressSuffix>,
+    all_read: bool,
+    cancel: &Cancellation,
+    b: &mut Buffers,
+) -> Result<u64> {
+    let mut matches = 0;
+    let first_offset = (alignment as u64 - block.base % alignment as u64) % alignment as u64;
+    for (ordinal, i) in (first_offset as usize..block.body)
+        .step_by(alignment)
+        .enumerate()
+    {
+        if ordinal % 16384 == 0 {
+            cancel.check()?;
+        }
+        if i + predicate.width > block.read_len || (previous && !bit(&b.old_mask, i)) {
+            continue;
+        }
+        if FILTER_SUFFIX && suffix.is_some_and(|suffix| !suffix.matches(block.base + i as u64)) {
+            continue;
+        }
+        if !all_read && b.valid[i..i + predicate.width].contains(&0) {
+            continue;
+        }
+        let old = if previous {
+            &b.old[i..i + predicate.width]
+        } else {
+            &[]
+        };
+        if predicate.matches(ty, &b.data[i..i + predicate.width], old) {
+            set_bit(&mut b.mask, i);
+            matches += 1;
+        }
+    }
+    Ok(matches)
 }
