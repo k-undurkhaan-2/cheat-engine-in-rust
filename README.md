@@ -1,7 +1,7 @@
 # cheat-engine-in-rust
 
 A Windows user-mode process memory engine written in Rust. Phase 1 provides a
-64-bit CLI, memory scanning and writing, Cheat Table data support, Lua 5.3/5.4, and
+64-bit CLI, memory scanning and writing, Cheat Table data support, Lua 5.3, and
 C++17 scripts that run either in the tool or in an isolated host process.
 Phase 2 adds persistent exact-result pools, candidate windows and complete memory
 ranges, each with fixed or rediscovered multi-frame sampling. CLI, Lua and C++ V2
@@ -111,13 +111,17 @@ Windows paths with **single quotes** to preserve backslashes. Use `cer --help`,
 ## Scans and scripts
 
 - Numeric types: `u8/i8/u16/i16/u32/i32/u64/i64/f32/f64`. First-scan modes are
-  `exact`, `range` (with `--upper`), and `unknown`. Rescans additionally support
-  `changed`, `unchanged`, `increased`, and `decreased`.
+  `exact`, `range` (with `--upper`), `unknown`, `greater-than`, and `less-than`.
+  Rescans additionally support `changed`, `unchanged`, `increased`, `decreased`,
+  `increased-by`, and `decreased-by`.
 - Strings: `utf8` and `utf16`; byte patterns: `bytes`, for example
   `scan bytes 'DE A? ?? EF'`. Strings and patterns use exact candidate rechecks.
-- Scan filters include range, module, writable/executable status, region kind,
-  and alignment. Numeric alignment defaults to the type width; `--alignment 1`
-  enables unaligned scanning. `--epsilon` specifies absolute float tolerance.
+- Scan filters include range, module, writable/executable status, Copy-on-Write,
+  region kind, step alignment, and hexadecimal address suffix. Numeric alignment
+  defaults to the type width; `--alignment 1` enables unaligned scanning.
+  `--rounding native` is the default and supports absolute `--epsilon` tolerance;
+  `rounded`, `extreme-rounded`, and `truncated` use the input's decimal precision
+  and cannot be combined with a nonzero epsilon.
 - Snapshots use compact offsets and sampled values for sparse results, and raw
   bytes plus candidate bitmaps for dense results. Empty blocks need no file.
   Each worker appends its blocks to one file to avoid many tiny files.

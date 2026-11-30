@@ -61,6 +61,8 @@ def main(package):
                 assert version in run("--lua-version", version, "--json", "--commands", "commands.txt").stdout
                 (root / "check.lua").write_text(f"assert(_VERSION == 'Lua {version}'); local f=assert(io.open('commands.txt')); f:close(); assert(readInteger({info['value']})==123456)", encoding="utf-8")
                 run("--lua-version", version, "--pid", info["pid"], "--json", "lua", "check.lua")
+                shutil.copy2(root / "check.lua", root / "--check.lua")
+                run("--lua-version", version, "--pid", info["pid"], "--json", "lua", "--", "--check.lua")
                 (root / "fail.lua").write_text("error('expected-package-error')", encoding="utf-8")
                 failed = run("--lua-version", version, "--pid", info["pid"], "--json", "lua", "fail.lua", check=False)
                 assert failed.returncode == 1 and "expected-package-error" in failed.stderr

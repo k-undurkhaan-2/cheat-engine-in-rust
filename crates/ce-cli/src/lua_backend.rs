@@ -29,9 +29,9 @@ pub fn dispatch(version: Option<&str>, child: Option<&str>) -> Result<Option<i32
     // cancellation; keep this dispatcher alive until it can forward its status.
     ctrlc::set_handler(|| {}).map_err(|e| invalid(e.to_string()))?;
     let status = Command::new(executable)
-        .args(std::env::args_os().skip(1))
         .arg("--lua-dispatched")
         .arg(format!("{}:{requested}", env!("CARGO_PKG_VERSION")))
+        .args(std::env::args_os().skip(1))
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
