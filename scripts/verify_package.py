@@ -170,7 +170,7 @@ def main(package):
                     for abi in (1, 2, 3):
                         library = (dll_dir / f"cer-v{abi}.dll").as_posix()
                         commands = (f"symbol fixture_value 0x{info['value']:x}\n"
-                                    f'dll run "{library}" --mode {mode}\nquit\n')
+                                    f'dll run "{library}" --mode {mode}\nwait\nquit\n')
                         called = run("--lua-version", version, "--pid", info["pid"], "--json",
                                      stdin=commands, env=no_compiler)
                         records = [json.loads(line) for line in called.stdout.splitlines() if line.strip()]
