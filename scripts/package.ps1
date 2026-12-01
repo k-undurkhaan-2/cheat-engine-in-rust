@@ -1,0 +1,38 @@
+param([string]$Output = "$PSScriptRoot\..\target\dist\cer", [switch]$SkipBuild)
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\env.ps1"
+$packageRoot = Split-Path -Parent $PSScriptRoot
+Push-Location $packageRoot
+try {
+    foreach ($backend in @('lua53', 'lua54')) {
+        if (-not $SkipBuild) {
+            & cargo build --locked --workspace --release --no-default-features --features "ce-cli/$backend,ce-lua/$backend" --target-dir "target/$backend"
+            if ($LASTEXITCODE -ne 0) { throw "Build failed: $backend" }
+        }
+    }
+    New-Item -ItemType Directory -Path $Output -Force | Out-Null
+    Copy-Item -LiteralPath 'target/lua53/release/cer.exe' -Destination (Join-Path $Output 'cer.exe')
+    Copy-Item -LiteralPath 'target/lua54/release/cer.exe' -Destination (Join-Path $Output 'cer-lua54.exe')
+    foreach ($name in @('cer-script-host.exe', 'cer-test-target.exe')) {
+        Copy-Item -LiteralPath "target/lua53/release/$name" -Destination (Join-Path $Output $name)
+    }
+    foreach ($name in @('README.md', 'LICENSE')) {
+        if (Test-Path -LiteralPath $name) { Copy-Item -LiteralPath $name -Destination $Output }
+    }
+    foreach ($directory in @('sdk', 'examples', 'docs')) {
+        foreach ($file in (Get-ChildItem -LiteralPath $directory -Recurse -File)) {
+            if ($file.Extension -in @('.pyc', '.pyo')) { continue }
+            $relative = $file.FullName.Substring($packageRoot.Length + 1)
+            $destination = Join-Path $Output $relative
+            New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
+            Copy-Item -LiteralPath $file.FullName -Destination $destination -Force
+        }
+    }
+    foreach ($version in @('5.3', '5.4')) {
+        $actual = & (Join-Path $Output 'cer.exe') --lua-version $version --json runtime | ConvertFrom-Json
+        if ($LASTEXITCODE -ne 0 -or $actual.lua_version -ne $version) { throw "Backend verification failed: $version" }
+    }
+    Write-Host "Package: $Output"
+} finally {
+    Pop-Location
+}

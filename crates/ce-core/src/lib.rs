@@ -1,19 +1,24 @@
 pub mod address;
 pub mod memory;
+pub mod pointer;
 pub mod runtime;
 pub mod scan;
+mod scan_float;
 pub mod snapshot;
 pub mod table;
+mod table_batch;
 pub mod value;
 #[cfg(windows)]
 pub mod windows;
 
 pub use address::{AddressExpr, Symbols};
 pub use memory::*;
+pub use pointer::*;
 pub use runtime::*;
 pub use scan::*;
 pub use snapshot::*;
 pub use table::*;
+pub use table_batch::*;
 pub use value::*;
 #[cfg(windows)]
 pub use windows::ProcessSession;

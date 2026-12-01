@@ -1,4 +1,6 @@
 mod benchmark;
+mod lua_backend;
+mod pointers;
 mod snapshots;
 use ce_core::*;
 use ce_lua::LuaRuntime;
@@ -19,6 +21,10 @@ use std::{
     about = "Windows process memory scanner and script host"
 )]
 struct Args {
+    #[arg(long, global = true, value_parser = ["5.3", "5.4"])]
+    lua_version: Option<String>,
+    #[arg(long, global = true, hide = true)]
+    lua_dispatched: Option<String>,
     #[arg(long)]
     pid: Option<u32>,
     #[arg(long)]
@@ -30,6 +36,12 @@ struct Args {
 }
 #[derive(Subcommand)]
 enum Action {
+    Pointer {
+        #[command(subcommand)]
+        action: pointers::Action,
+    },
+    /// Show the selected Lua backend without attaching to a process.
+    Runtime,
     Snapshot {
         #[command(subcommand)]
         action: snapshots::Action,
@@ -70,6 +82,8 @@ enum Action {
         #[arg(long)]
         alignment: Option<usize>,
         #[arg(long)]
+        address_suffix: Option<String>,
+        #[arg(long)]
         workers: Option<usize>,
         #[arg(long, default_value_t = 256)]
         memory_mib: usize,
@@ -80,9 +94,15 @@ enum Action {
         #[arg(long)]
         executable: Option<bool>,
         #[arg(long)]
+        copy_on_write: Option<bool>,
+        #[arg(long)]
         kind: Option<String>,
+        #[arg(long, default_value = "native")]
+        rounding: FloatMatchMode,
     },
     Next {
+        #[arg(long, default_value = "native")]
+        rounding: FloatMatchMode,
         value: Option<String>,
         #[arg(long, default_value = "exact")]
         mode: ScanMode,
@@ -161,6 +181,32 @@ enum Action {
 }
 #[derive(Subcommand)]
 enum TableAction {
+    Move {
+        id: u32,
+        #[arg(long)]
+        parent: Option<u32>,
+        #[arg(long)]
+        position: Option<usize>,
+    },
+    Tree {
+        id: Option<u32>,
+    },
+    Batch {
+        #[arg(value_parser = ["read", "write", "activate", "deactivate"])]
+        operation: String,
+        #[arg(long, value_delimiter = ',')]
+        ids: Vec<u32>,
+        #[arg(long)]
+        recursive: bool,
+        #[arg(long)]
+        include_scripts: bool,
+        #[arg(long)]
+        stop_on_error: bool,
+        #[arg(long)]
+        values: Option<String>,
+        #[arg(long)]
+        verify: bool,
+    },
     Load {
         file: PathBuf,
     },
@@ -201,6 +247,7 @@ enum TableAction {
     RunLua,
 }
 struct Job {
+    pointer_progress: Option<Arc<PointerProgress>>,
     handle: JoinHandle<Result<Value>>,
     cancel: Cancellation,
     snapshot_progress: Option<Arc<SnapshotProgress>>,
@@ -279,6 +326,7 @@ impl Session {
             .clear();
         let cancel = context.cancel.clone();
         self.job = Some(Job {
+            pointer_progress: None,
             cancel,
             snapshot_progress: None,
             handle: std::thread::spawn(move || {
@@ -310,7 +358,9 @@ impl Session {
             context.cancel.reset();
         }
         match action {
+            Action::Pointer { action } => pointers::execute(self, action),
             Action::Snapshot { action } => snapshots::execute(self, action),
+            Action::Runtime => Ok(ce_lua::runtime_info()),
             Action::Processes => Ok(json!(ProcessSession::list()?)),
             Action::Modules => Ok(json!(self.context()?.memory.modules()?)),
             Action::Regions => Ok(json!(self.context()?.memory.regions()?)),
@@ -347,6 +397,9 @@ impl Session {
                 )
             }
             Action::Scan {
+                rounding,
+                address_suffix,
+                copy_on_write,
                 ty,
                 value,
                 mode,
@@ -364,6 +417,8 @@ impl Session {
             } => {
                 let ctx = self.context()?;
                 let mut options = ScanOptions {
+                    address_suffix,
+                    copy_on_write,
                     start: ctx.resolve(&start)?,
                     end: end
                         .map(|s| ctx.resolve(&s))
@@ -392,6 +447,7 @@ impl Session {
                 let mut scan = ScanSession::new(ctx.memory.clone(), ty, options);
                 let stats = scan.first(
                     ScanQuery {
+                        rounding,
                         mode,
                         value: value.unwrap_or_default(),
                         upper,
@@ -403,6 +459,7 @@ impl Session {
                 Ok(json!(stats))
             }
             Action::Next {
+                rounding,
                 value,
                 mode,
                 upper,
@@ -415,6 +472,7 @@ impl Session {
                     .ok_or_else(|| invalid("run scan first"))?;
                 Ok(json!(scan.next(
                     ScanQuery {
+                        rounding,
                         mode,
                         value: value.unwrap_or_default(),
                         upper,
@@ -490,16 +548,21 @@ impl Session {
                 })
             }
             Action::Jobs => Ok(
-                json!({"running":self.job.as_ref().is_some_and(|j|!j.handle.is_finished()),"completed":self.job.as_ref().is_some_and(|j|j.handle.is_finished()),"snapshot":snapshots::progress(self.job.as_ref())}),
+                json!({"running":self.job.as_ref().is_some_and(|j|!j.handle.is_finished()),"completed":self.job.as_ref().is_some_and(|j|j.handle.is_finished()),"snapshot":snapshots::progress(self.job.as_ref()),"pointer":pointers::progress(self.job.as_ref())}),
             ),
             Action::Stop => self.stop(),
             Action::Wait {
                 milliseconds: Some(millis),
             } => {
-                let ctx = self.context()?;
+                let cancel = self
+                    .job
+                    .as_ref()
+                    .map(|job| job.cancel.clone())
+                    .or_else(|| self.context.as_ref().map(|ctx| ctx.cancel.clone()))
+                    .unwrap_or_default();
                 let start = Instant::now();
                 while start.elapsed() < Duration::from_millis(millis) {
-                    ctx.cancel.check()?;
+                    cancel.check()?;
                     std::thread::sleep(Duration::from_millis(10));
                 }
                 Ok(json!({"waited_ms":millis}))
@@ -565,13 +628,66 @@ impl Session {
                 json!({"id":context.table.lock().map_err(|_|invalid("table lock"))?.add(&description,ty,&address,parent)?}),
             ),
             TableAction::Set { id, field, value } => {
-                context.freezes.remove(id);
+                context.set_record_field(id, &field, &value)?;
+                Ok(json!({"updated":id}))
+            }
+            TableAction::Move {
+                id,
+                parent,
+                position,
+            } => {
                 context
                     .table
                     .lock()
                     .map_err(|_| invalid("table lock"))?
-                    .set(id, &field, &value)?;
-                Ok(json!({"updated":id}))
+                    .move_record(id, parent, position)?;
+                Ok(json!({"moved":id,"parent":parent}))
+            }
+            TableAction::Tree { id } => {
+                let table = context.table.lock().map_err(|_| invalid("table lock"))?;
+                let ids: Vec<_> = id.into_iter().collect();
+                Ok(json!(
+                    table
+                        .selected_ids(&ids, true)?
+                        .into_iter()
+                        .map(|id| table.record(id))
+                        .collect::<Result<Vec<_>>>()?
+                ))
+            }
+            TableAction::Batch {
+                operation,
+                ids,
+                recursive,
+                include_scripts,
+                stop_on_error,
+                values,
+                verify,
+            } => {
+                let operation =
+                    serde_json::from_value(json!(operation)).map_err(|e| invalid(e.to_string()))?;
+                let values = values
+                    .map(|s| serde_json::from_str(&s))
+                    .transpose()
+                    .map_err(|e| invalid(e.to_string()))?
+                    .unwrap_or_default();
+                let request = TableBatchRequest {
+                    operation,
+                    ids,
+                    recursive,
+                    include_scripts,
+                    stop_on_error,
+                    values,
+                    verify,
+                };
+                let lua = self.lua.clone().ok_or_else(|| invalid("attach first"))?;
+                self.start_job(false, move |_| {
+                    serde_json::to_value(
+                        lua.lock()
+                            .map_err(|_| invalid("Lua lock"))?
+                            .table_batch(&request)?,
+                    )
+                    .map_err(|e| invalid(e.to_string()))
+                })
             }
             TableAction::Remove { id } => {
                 context.remove_record(id)?;
@@ -637,6 +753,11 @@ fn emit(value: &Value, json_output: bool) {
 }
 fn run() -> Result<()> {
     let args = Args::parse();
+    if let Some(code) =
+        lua_backend::dispatch(args.lua_version.as_deref(), args.lua_dispatched.as_deref())?
+    {
+        std::process::exit(code);
+    }
     let interrupt = Arc::new(Mutex::new(None::<Cancellation>));
     let signal = interrupt.clone();
     ctrlc::set_handler(move || {
@@ -727,9 +848,13 @@ fn parse_command(line: &str) -> Result<SessionCommand> {
             });
         }
     };
-    if args.json || args.commands.is_some() {
+    if args.json
+        || args.commands.is_some()
+        || args.lua_version.is_some()
+        || args.lua_dispatched.is_some()
+    {
         return Err(invalid(
-            "--json and --commands are startup options; pass them when starting cer",
+            "--json, --commands and --lua-version are startup options; pass them when starting cer",
         ));
     }
     match (args.pid, args.command) {

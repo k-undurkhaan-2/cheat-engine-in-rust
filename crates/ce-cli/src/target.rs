@@ -1,4 +1,6 @@
 use serde_json::json;
+use std::sync::atomic::{AtomicUsize, Ordering};
+static MODULE_POINTER_ROOT: AtomicUsize = AtomicUsize::new(0);
 use std::{
     io::{BufRead, Write},
     ptr::{read_volatile, write_volatile},
@@ -46,7 +48,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let leaf = Box::new(base as usize);
     let root = Box::new((&*leaf as *const usize) as usize);
-    let info = json!({"pid":std::process::id(),"pointer_width":std::mem::size_of::<usize>(),"base":base as u64,"size":size,"value":base as u64,"double":unsafe{base.add(8)} as u64,"string":unsafe{base.add(32)} as u64,"wide_string":unsafe{base.add(64)} as u64,"pattern":unsafe{base.add(127)} as u64,"pointer_base":(&*root as *const usize) as u64});
+    MODULE_POINTER_ROOT.store((&*leaf as *const usize) as usize, Ordering::SeqCst);
+    let info = json!({"pid":std::process::id(),"pointer_width":std::mem::size_of::<usize>(),"base":base as u64,"size":size,"value":base as u64,"double":unsafe{base.add(8)} as u64,"string":unsafe{base.add(32)} as u64,"wide_string":unsafe{base.add(64)} as u64,"pattern":unsafe{base.add(127)} as u64,"pointer_base":(&*root as *const usize) as u64,"module_pointer_base":(&MODULE_POINTER_ROOT as *const AtomicUsize) as u64});
     println!("{info}");
     std::io::stdout().flush()?;
     for line in std::io::stdin().lock().lines() {

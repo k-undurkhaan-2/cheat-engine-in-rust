@@ -104,6 +104,9 @@ pub fn capture_snapshot(
         let reader = SnapshotReader::open(&root)?;
         reader.verify_with_cancel(&context.cancel)?;
         let m = reader.manifest;
+        if m.version == 1 && request.requires_v2() {
+            return Err(invalid("new scan semantics require a V2 snapshot series"));
+        }
         if m.identity != identity || m.request.definition()? != request.definition()? {
             return Err(invalid(
                 "append process identity or capture definition mismatch",
@@ -170,7 +173,7 @@ pub fn capture_snapshot(
         let stage = temporary.path();
         let frame_started = unix_micros();
         let mut frame = SnapshotFrame {
-            version: SNAPSHOT_VERSION,
+            version: manifest.version,
             index: manifest.frames.len() as u64,
             mode: request.mode,
             sampling: request.sampling,
@@ -280,6 +283,11 @@ pub fn capture_snapshot(
                     .saturating_add(request.interval_ms.saturating_mul(1000)),
             )
         };
+        if frame.version == 1 {
+            for region in &mut frame.regions {
+                region.copy_on_write = None;
+            }
+        }
         write_json(&stage.join("frame.json"), &frame)?;
         let frame_hash = digest(&stage.join("frame.json"))?.sha256;
         ctx.check()?;
@@ -516,6 +524,9 @@ fn discover(
                 if !region.readable
                     || options.writable.is_some_and(|x| x != region.writable)
                     || options.executable.is_some_and(|x| x != region.executable)
+                    || options
+                        .copy_on_write
+                        .is_some_and(|x| region.copy_on_write != Some(x))
                     || options.kind.is_some_and(|x| x != region.kind)
                 {
                     continue;

@@ -6,6 +6,10 @@ C++17 scripts that run either in the tool or in an isolated host process.
 Phase 2 adds persistent exact-result pools, candidate windows and complete memory
 ranges, each with fixed or rediscovered multi-frame sampling. CLI, Lua and C++ V2
 share the collector; offline Rust/Python readers verify, export and compare data.
+Phase 3 adds threshold/delta scans, explicit CE float rounding, raw result pages,
+V2 snapshots with V1 reading, persistent pointer maps and cross-session rescans,
+CT hierarchy/batch editing, and native ABI V3. One distribution includes vendored
+Lua 5.3.6 and 5.4.9, selected once at startup; the default remains 5.3.
 
 ## Build and verify
 
@@ -23,6 +27,11 @@ cargo test --locked --workspace
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo build --locked --workspace --release
+# Build both backends into separate directories and assemble target/dist/cer.
+.\scripts\package.ps1
+python scripts/verify_package.py
+# Test the alternative backend. Do not combine lua53 and lua54 / --all-features.
+cargo test --locked --workspace --no-default-features --features ce-cli/lua54,ce-lua/lua54
 ```
 
 The x86 fixture must be built before integration tests. `CER_X86_TARGET` can
@@ -30,6 +39,14 @@ override its path. Release artifacts are `target/release/cer.exe`,
 `cer-script-host.exe`, and `cer-test-target.exe`; keep the script host next to
 `cer.exe`. Running an existing C++ DLL uses no compiler, but the CLI's `cpp`
 command compiles source and therefore requires the Build Tools.
+
+The dual-runtime package includes `cer.exe` (5.3), `cer-lua54.exe` (5.4), the C++
+host, SDK, examples and documentation. `cer --lua-version 5.4 --pid <PID>` chooses
+5.4 before attaching. `cer --json runtime` reports the active backend. Keep both
+executables together; a missing or mismatched companion is an explicit error.
+See [phase 3 usage and contracts](docs/phase3.md) for the complete workflows.
+Measured release comparisons and resource costs are recorded in the
+[phase 3 performance report](docs/phase3-performance.md).
 
 ## Try the full workflow
 
@@ -94,13 +111,17 @@ Windows paths with **single quotes** to preserve backslashes. Use `cer --help`,
 ## Scans and scripts
 
 - Numeric types: `u8/i8/u16/i16/u32/i32/u64/i64/f32/f64`. First-scan modes are
-  `exact`, `range` (with `--upper`), and `unknown`. Rescans additionally support
-  `changed`, `unchanged`, `increased`, and `decreased`.
+  `exact`, `range` (with `--upper`), `unknown`, `greater-than`, and `less-than`.
+  Rescans additionally support `changed`, `unchanged`, `increased`, `decreased`,
+  `increased-by`, and `decreased-by`.
 - Strings: `utf8` and `utf16`; byte patterns: `bytes`, for example
   `scan bytes 'DE A? ?? EF'`. Strings and patterns use exact candidate rechecks.
-- Scan filters include range, module, writable/executable status, region kind,
-  and alignment. Numeric alignment defaults to the type width; `--alignment 1`
-  enables unaligned scanning. `--epsilon` specifies absolute float tolerance.
+- Scan filters include range, module, writable/executable status, Copy-on-Write,
+  region kind, step alignment, and hexadecimal address suffix. Numeric alignment
+  defaults to the type width; `--alignment 1` enables unaligned scanning.
+  `--rounding native` is the default and supports absolute `--epsilon` tolerance;
+  `rounded`, `extreme-rounded`, and `truncated` use the input's decimal precision
+  and cannot be combined with a nonzero epsilon.
 - Snapshots use compact offsets and sampled values for sparse results, and raw
   bytes plus candidate bitmaps for dense results. Empty blocks need no file.
   Each worker appends its blocks to one file to avoid many tiny files.

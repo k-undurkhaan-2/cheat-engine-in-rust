@@ -9,6 +9,46 @@ use std::{
     time::{Duration, Instant},
 };
 
+struct CountedMemory {
+    inner: Arc<ProcessSession>,
+    requested: std::sync::atomic::AtomicU64,
+    transferred: std::sync::atomic::AtomicU64,
+}
+impl MemoryAccess for CountedMemory {
+    fn pid(&self) -> u32 {
+        self.inner.pid()
+    }
+    fn creation_time(&self) -> Result<u64> {
+        self.inner.creation_time()
+    }
+    fn pointer_width(&self) -> usize {
+        self.inner.pointer_width()
+    }
+    fn is_alive(&self) -> bool {
+        self.inner.is_alive()
+    }
+    fn modules(&self) -> Result<Vec<ModuleInfo>> {
+        self.inner.modules()
+    }
+    fn regions(&self) -> Result<Vec<MemoryRegion>> {
+        self.inner.regions()
+    }
+    fn write(&self, address: u64, bytes: &[u8]) -> Result<usize> {
+        self.inner.write(address, bytes)
+    }
+    fn read_into(&self, address: u64, bytes: &mut [u8]) -> Result<usize> {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.requested.fetch_add(bytes.len() as u64, Relaxed);
+        let result = self.inner.read_into(address, bytes);
+        let n = match &result {
+            Ok(n) => *n,
+            Err(Error::Memory { transferred, .. }) => *transferred,
+            _ => 0,
+        };
+        self.transferred.fetch_add(n as u64, Relaxed);
+        result
+    }
+}
 struct Target {
     child: Child,
     input: ChildStdin,
@@ -71,6 +111,9 @@ pub fn worker(size: usize, scenario: &str, workers: usize) -> Result<Value> {
         .as_u64()
         .ok_or_else(|| invalid("target size"))?;
     let memory = Arc::new(ProcessSession::open(pid)?);
+    if scenario == "phase3" {
+        return phase3_worker(size, workers, memory, base, length);
+    }
     if let Some(scenario) = scenario.strip_prefix("snapshot-") {
         return snapshot_worker(size, scenario, workers, memory, base, length);
     }
@@ -169,6 +212,240 @@ pub fn worker(size: usize, scenario: &str, workers: usize) -> Result<Value> {
     let after = ce_core::windows::resource_usage();
     Ok(
         json!({"scenario":scenario,"size_mib":size,"workers":workers,"snapshot_root":snapshot_root,"throughput_mib_s":length as f64/1024.0/1024.0/stats.elapsed_seconds,"cpu_seconds":after.cpu_seconds-before.cpu_seconds,"peak_working_set":after.peak_working_set,"private_bytes":after.private_bytes,"stats":stats}),
+    )
+}
+fn phase3_worker(
+    size: usize,
+    workers: usize,
+    memory: Arc<ProcessSession>,
+    base: u64,
+    length: u64,
+) -> Result<Value> {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+    let memory = Arc::new(CountedMemory {
+        inner: memory,
+        requested: AtomicU64::new(0),
+        transferred: AtomicU64::new(0),
+    });
+    let temp = tempfile::tempdir_in(std::env::current_dir()?.join("target"))?;
+    let cancel = Cancellation::default();
+    let mut rows = Vec::new();
+    let mut measure = |name: &str, operation: &mut dyn FnMut() -> Result<Value>| -> Result<()> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let peak = Arc::new(AtomicU64::new(0));
+        let initial_disk_bytes = disk_bytes(temp.path());
+        let monitor = {
+            let stop = stop.clone();
+            let peak = peak.clone();
+            let root = temp.path().to_owned();
+            std::thread::spawn(move || {
+                while !stop.load(Relaxed) {
+                    peak.fetch_max(disk_bytes(&root), Relaxed);
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            })
+        };
+        let requested = memory.requested.load(Relaxed);
+        let transferred = memory.transferred.load(Relaxed);
+        let before = ce_core::windows::resource_usage();
+        let started = Instant::now();
+        let result = operation();
+        let elapsed = started.elapsed().as_secs_f64();
+        let after = ce_core::windows::resource_usage();
+        stop.store(true, Relaxed);
+        monitor
+            .join()
+            .map_err(|_| invalid("disk monitor panicked"))?;
+        let data = result?;
+        let final_disk_bytes = disk_bytes(temp.path());
+        rows.push(json!({"operation":name,"elapsed_seconds":elapsed,"cpu_seconds":after.cpu_seconds-before.cpu_seconds,"peak_working_set":after.peak_working_set,"requested_read_bytes":memory.requested.load(Relaxed)-requested,"transferred_read_bytes":memory.transferred.load(Relaxed)-transferred,"initial_disk_bytes":initial_disk_bytes,"final_disk_bytes":final_disk_bytes,"sampled_peak_disk_bytes":peak.load(Relaxed).max(initial_disk_bytes).max(final_disk_bytes),"data":data}));
+        Ok(())
+    };
+    let options = ScanOptions {
+        start: base,
+        end: base + length,
+        workers,
+        snapshot_root: temp.path().join("scan"),
+        ..Default::default()
+    };
+    // Keep sparse paging meaningful even for the smallest fixed-seed dataset.
+    for offset in (0..length).step_by(65536) {
+        write_exact(
+            &*memory,
+            base + offset,
+            &4_294_967_100_u32.to_le_bytes(),
+            false,
+        )?;
+    }
+    let mut scan = ScanSession::new(memory.clone(), ValueType::U32, options.clone());
+    measure("greater-than", &mut || {
+        Ok(json!(scan.first(
+            ScanQuery {
+                mode: ScanMode::GreaterThan,
+                ..ScanQuery::exact("4294967000")
+            },
+            &cancel
+        )?))
+    })?;
+    let view = scan.view()?;
+    measure("sparse-pages", &mut || {
+        let count = view.stats().matches;
+        if count < length / 65536 {
+            return Err(invalid("sparse pagination benchmark lost seeded results"));
+        }
+        for i in 0..1000 {
+            let offset = if i < 500 {
+                (i * 128) % count
+            } else {
+                (i * 104729) % count
+            };
+            std::hint::black_box(view.raw_page(offset, 128)?);
+        }
+        Ok(json!({"pages":1000,"records":count,"physical_read_bytes":0}))
+    })?;
+    drop(view);
+    scan.first(ScanQuery::mode(ScanMode::Unknown), &cancel)?;
+    let view = scan.view()?;
+    measure("dense-pages", &mut || {
+        let count = view.stats().matches;
+        for i in 0..1000 {
+            let offset = if i < 500 {
+                i * 128
+            } else {
+                (i * 104729) % count
+            };
+            std::hint::black_box(view.raw_page(offset, 128)?);
+        }
+        Ok(json!({"pages":1000,"records":count,"physical_read_bytes":0}))
+    })?;
+    drop(view);
+    for offset in (0..length).step_by(65536) {
+        write_exact(&*memory, base + offset, &7_u32.to_le_bytes(), false)?;
+    }
+    scan.first(ScanQuery::exact("7"), &cancel)?;
+    for offset in (0..length).step_by(65536) {
+        write_exact(&*memory, base + offset, &8_u32.to_le_bytes(), false)?;
+    }
+    measure("increased-by", &mut || {
+        Ok(json!(scan.next(
+            ScanQuery {
+                mode: ScanMode::IncreasedBy,
+                ..ScanQuery::exact("1")
+            },
+            &cancel
+        )?))
+    })?;
+    drop(scan);
+    for offset in (0..length).step_by(65536) {
+        write_exact(&*memory, base + offset, &100_f32.to_le_bytes(), false)?;
+    }
+    let mut float_scan = ScanSession::new(memory.clone(), ValueType::F32, options);
+    measure("rounded", &mut || {
+        Ok(json!(float_scan.first(
+            ScanQuery {
+                rounding: FloatMatchMode::Rounded,
+                ..ScanQuery::exact("100.00")
+            },
+            &cancel
+        )?))
+    })?;
+    drop(float_scan);
+    let first_slot = base.next_multiple_of(65536);
+    let target = base + 32;
+    let mut expected = 0;
+    for slot in (first_slot..base + length).step_by(65536) {
+        write_exact(&*memory, slot, &target.to_le_bytes(), false)?;
+        expected += 1;
+    }
+    let request = PointerMapRequest {
+        output: temp.path().join("source.cerptrmap"),
+        options: ScanOptions {
+            start: base,
+            end: base + length,
+            alignment: Some(4096),
+            workers,
+            ..Default::default()
+        },
+    };
+    let mut map = None;
+    measure("pointer-map", &mut || {
+        let m = PointerMap::capture(&*memory, &request, &cancel, &PointerProgress::default())?;
+        let info = json!(m.info);
+        map = Some(m);
+        Ok(info)
+    })?;
+    let map = map.unwrap();
+    let mut request = PointerScanRequest {
+        output: temp.path().join("paths.cerptr"),
+        target,
+        max_depth: 1,
+        max_offset: 0,
+        alignment: Some(4096),
+        ..Default::default()
+    };
+    let mut found = None;
+    measure("pointer-scan", &mut || {
+        let result = scan_pointers(&map, &request, &cancel, &PointerProgress::default())?;
+        if result.info.report.records != expected {
+            return Err(invalid("benchmark pointer count mismatch"));
+        }
+        let info = json!(result.info.report);
+        found = Some(result);
+        Ok(info)
+    })?;
+    let found = found.unwrap();
+    request.output = temp.path().join("rescan.cerptr");
+    measure("pointer-rescan", &mut || {
+        let result = rescan_pointers(&found, &map, &request, &cancel, &PointerProgress::default())?;
+        if result.info.report.matched != expected {
+            return Err(invalid("benchmark rescan count mismatch"));
+        }
+        Ok(json!(result.info.report))
+    })?;
+    let context = ScriptContext::new(memory.clone());
+    let mut xml = String::from("<CheatTable><CheatEntries>");
+    for id in 1..=10000 {
+        xml.push_str(&format!("<CheatEntry><ID>{id}</ID><Description>Item</Description><VariableType>4 Bytes</VariableType><Address>{:X}</Address></CheatEntry>",base+((id as u64*4)%length)));
+    }
+    xml.push_str("</CheatEntries></CheatTable>");
+    *context.table.lock().map_err(|_| invalid("table lock"))? = CheatTable::parse(&xml)?;
+    let request = TableBatchRequest {
+        operation: TableBatchOperation::Read,
+        ..Default::default()
+    };
+    measure("ct-batch-read", &mut || {
+        let report = execute_table_batch(&context, &request, |_, _| unreachable!())?;
+        if report.items.iter().any(|i| i.status != "success") {
+            return Err(invalid("benchmark batch failure"));
+        }
+        Ok(
+            json!({"records":report.items.len(),"physical_read_bytes":report.items.iter().map(|i|i.transferred).sum::<usize>()}),
+        )
+    })?;
+    let request = TableBatchRequest {
+        operation: TableBatchOperation::Write,
+        values: (1..=10000).map(|id| (id, "42".into())).collect(),
+        ..Default::default()
+    };
+    measure("ct-batch-write", &mut || {
+        let report = execute_table_batch(&context, &request, |_, _| unreachable!())?;
+        if report.items.iter().any(|i| i.status != "success") {
+            return Err(invalid("benchmark batch failure"));
+        }
+        Ok(
+            json!({"records":report.items.len(),"physical_write_bytes":report.items.iter().map(|i|i.transferred).sum::<usize>()}),
+        )
+    })?;
+    let mut lua = ce_lua::LuaRuntime::new(context)?;
+    measure("lua-api", &mut || {
+        lua.execute(
+            &format!("for i=1,100000 do assert(readInteger({base})~=nil) end"),
+            "benchmark",
+        )?;
+        Ok(json!({"lua_version":ce_lua::LUA_VERSION,"calls":100000,"physical_read_bytes":400000}))
+    })?;
+    Ok(
+        json!({"scenario":"phase3","size_mib":size,"workers":workers,"pointer_alignment":4096,"pointer_seed_stride":65536,"expected_paths":expected,"seed":"5eedcafef00d1234","stages":rows}),
     )
 }
 fn disk_bytes(path: &Path) -> u64 {

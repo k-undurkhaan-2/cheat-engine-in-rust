@@ -200,6 +200,10 @@ impl MemoryAccess for ProcessSession {
                             | PAGE_EXECUTE_WRITECOPY
                     );
                 output.push(MemoryRegion {
+                    copy_on_write: Some(matches!(
+                        protection,
+                        PAGE_WRITECOPY | PAGE_EXECUTE_WRITECOPY
+                    )),
                     base: info.BaseAddress as u64,
                     size: info.RegionSize as u64,
                     readable,
@@ -230,10 +234,11 @@ impl MemoryAccess for ProcessSession {
     }
     fn modules(&self) -> Result<Vec<ModuleInfo>> {
         let mut raw = INVALID_HANDLE_VALUE;
+        // Keep both flags: some Windows hosts return an empty enumeration for
+        // SNAPMODULE32 alone. Normalize the combined WOW64 list below.
+        let flags = TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32;
         for _ in 0..8 {
-            raw = unsafe {
-                CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, self.pid)
-            };
+            raw = unsafe { CreateToolhelp32Snapshot(flags, self.pid) };
             if raw != INVALID_HANDLE_VALUE || unsafe { GetLastError() } != ERROR_BAD_LENGTH {
                 break;
             }
@@ -254,6 +259,11 @@ impl MemoryAccess for ProcessSession {
             });
             ok = unsafe { Module32NextW(handle.0, &mut entry) };
         }
+        let mut seen = std::collections::BTreeSet::new();
+        output.retain(|module| {
+            (self.pointer_width() != 4 || module.base <= u32::MAX as u64)
+                && seen.insert((module.base, module.size, module.name.to_ascii_lowercase()))
+        });
         Ok(output)
     }
     fn read_into(&self, address: u64, buffer: &mut [u8]) -> Result<usize> {

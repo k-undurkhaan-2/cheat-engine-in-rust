@@ -14,9 +14,12 @@ use std::{
     time::Instant,
 };
 use tempfile::TempDir;
+#[path = "scan_page.rs"]
+mod paging;
+pub use paging::ScanSample;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum ScanMode {
     Exact,
     Range,
@@ -25,6 +28,10 @@ pub enum ScanMode {
     Unchanged,
     Increased,
     Decreased,
+    GreaterThan,
+    LessThan,
+    IncreasedBy,
+    DecreasedBy,
 }
 impl std::str::FromStr for ScanMode {
     type Err = Error;
@@ -37,7 +44,37 @@ impl std::str::FromStr for ScanMode {
             "unchanged" => Ok(Self::Unchanged),
             "increased" => Ok(Self::Increased),
             "decreased" => Ok(Self::Decreased),
+            "greater-than" => Ok(Self::GreaterThan),
+            "less-than" => Ok(Self::LessThan),
+            "increased-by" => Ok(Self::IncreasedBy),
+            "decreased-by" => Ok(Self::DecreasedBy),
             _ => Err(invalid("unknown scan mode")),
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FloatMatchMode {
+    #[default]
+    Native,
+    Rounded,
+    ExtremeRounded,
+    Truncated,
+}
+impl FloatMatchMode {
+    fn is_native(&self) -> bool {
+        *self == Self::Native
+    }
+}
+impl std::str::FromStr for FloatMatchMode {
+    type Err = Error;
+    fn from_str(s: &str) -> Result<Self> {
+        match s {
+            "native" => Ok(Self::Native),
+            "rounded" => Ok(Self::Rounded),
+            "extreme-rounded" => Ok(Self::ExtremeRounded),
+            "truncated" => Ok(Self::Truncated),
+            _ => Err(invalid("invalid float rounding mode")),
         }
     }
 }
@@ -50,6 +87,8 @@ pub struct ScanQuery {
     pub upper: Option<String>,
     #[serde(default)]
     pub epsilon: f64,
+    #[serde(default, skip_serializing_if = "FloatMatchMode::is_native")]
+    pub rounding: FloatMatchMode,
 }
 impl ScanQuery {
     pub fn exact(value: impl Into<String>) -> Self {
@@ -58,6 +97,7 @@ impl ScanQuery {
             value: value.into(),
             upper: None,
             epsilon: 0.0,
+            rounding: FloatMatchMode::Native,
         }
     }
     pub fn mode(mode: ScanMode) -> Self {
@@ -66,6 +106,7 @@ impl ScanQuery {
             value: String::new(),
             upper: None,
             epsilon: 0.0,
+            rounding: FloatMatchMode::Native,
         }
     }
 }
@@ -77,11 +118,15 @@ pub struct ScanOptions {
     #[serde(with = "crate::snapshot::hex")]
     pub end: u64,
     pub alignment: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address_suffix: Option<String>,
     pub workers: usize,
     pub memory_budget: usize,
     pub chunk_size: usize,
     pub writable: Option<bool>,
     pub executable: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub copy_on_write: Option<bool>,
     pub kind: Option<RegionKind>,
     pub module: Option<String>,
     pub snapshot_root: PathBuf,
@@ -92,11 +137,13 @@ impl Default for ScanOptions {
             start: 0,
             end: u64::MAX,
             alignment: None,
+            address_suffix: None,
             workers: std::thread::available_parallelism().map_or(1, |n| n.get().min(4)),
             memory_budget: 256 * 1024 * 1024,
             chunk_size: 1024 * 1024,
             writable: None,
             executable: None,
+            copy_on_write: None,
             kind: None,
             module: None,
             snapshot_root: std::env::temp_dir().join("cer-scans"),
@@ -162,6 +209,8 @@ struct Generation {
     blocks: Vec<Block>,
     stats: ScanStats,
     metadata: ScanMetadata,
+    cumulative: Vec<u64>,
+    page_cache: Mutex<Option<paging::DenseCache>>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScanMetadata {
@@ -265,6 +314,7 @@ pub(crate) struct Predicate {
     high: Vec<u8>,
     pattern: Option<BytePattern>,
     width: usize,
+    float: Option<super::scan_float::FloatMatcher>,
 }
 impl Predicate {
     pub(crate) fn new(
@@ -279,7 +329,12 @@ impl Predicate {
         if first
             && matches!(
                 query.mode,
-                ScanMode::Changed | ScanMode::Unchanged | ScanMode::Increased | ScanMode::Decreased
+                ScanMode::Changed
+                    | ScanMode::Unchanged
+                    | ScanMode::Increased
+                    | ScanMode::Decreased
+                    | ScanMode::IncreasedBy
+                    | ScanMode::DecreasedBy
             )
         {
             return Err(invalid("comparison requires an earlier scan"));
@@ -295,7 +350,16 @@ impl Predicate {
         } else {
             None
         };
-        let low = if matches!(query.mode, ScanMode::Exact | ScanMode::Range) && pattern.is_none() {
+        let low = if matches!(
+            query.mode,
+            ScanMode::Exact
+                | ScanMode::Range
+                | ScanMode::GreaterThan
+                | ScanMode::LessThan
+                | ScanMode::IncreasedBy
+                | ScanMode::DecreasedBy
+        ) && pattern.is_none()
+        {
             ty.encode(&query.value)?
         } else {
             Vec::new()
@@ -333,12 +397,25 @@ impl Predicate {
             high,
             pattern,
             width,
+            float: super::scan_float::FloatMatcher::new(ty, query)?,
         })
     }
+    #[inline(always)]
     pub(crate) fn matches(&self, ty: ValueType, current: &[u8], previous: &[u8]) -> bool {
-        let compare = |a, b| ty.compare(a, b, self.query.epsilon);
+        // These modes have the same representation semantics for every float
+        // policy. Keep their hot path independent of the larger value matcher.
         match self.query.mode {
-            ScanMode::Unknown => true,
+            ScanMode::Unknown => return true,
+            ScanMode::Changed => return current != previous,
+            ScanMode::Unchanged => return current == previous,
+            _ => {}
+        }
+        let compare = |a, b| ty.compare(a, b, self.query.epsilon);
+        if let Some(float) = &self.float {
+            return float.matches(ty, &self.query, current, previous, &self.low, &self.high);
+        }
+        match self.query.mode {
+            ScanMode::Unknown | ScanMode::Changed | ScanMode::Unchanged => unreachable!(),
             ScanMode::Exact => self.pattern.as_ref().map_or_else(
                 || compare(current, &self.low) == Some(Ordering::Equal),
                 |p| p.matches(current),
@@ -352,11 +429,18 @@ impl Predicate {
                     Some(Ordering::Less | Ordering::Equal)
                 )
             }
-            // Change tracking compares stored representations, making NaN and signed zero deterministic.
-            ScanMode::Changed => current != previous,
-            ScanMode::Unchanged => current == previous,
             ScanMode::Increased => compare(current, previous) == Some(Ordering::Greater),
             ScanMode::Decreased => compare(current, previous) == Some(Ordering::Less),
+            ScanMode::GreaterThan => compare(current, &self.low) == Some(Ordering::Greater),
+            ScanMode::LessThan => compare(current, &self.low) == Some(Ordering::Less),
+            ScanMode::IncreasedBy | ScanMode::DecreasedBy => super::scan_float::delta_matches(
+                ty,
+                current,
+                previous,
+                &self.low,
+                self.query.mode == ScanMode::DecreasedBy,
+                self.query.epsilon,
+            ),
         }
     }
 }
@@ -420,12 +504,16 @@ impl ScanSession {
                 "invalid memory budget, chunk size, value size or address range",
             ));
         }
-        let alignment = self
+        let mut alignment = self
             .options
             .alignment
             .unwrap_or(self.value_type.width().unwrap_or(1));
         if alignment == 0 {
             return Err(invalid("alignment must be positive"));
+        }
+        let suffix = AddressSuffix::parse(self.options.address_suffix.as_deref())?;
+        if suffix.is_some() && self.options.alignment.is_none() {
+            alignment = 1;
         }
         let blocks = if first {
             self.make_blocks(chunk, predicate.width)?
@@ -486,6 +574,7 @@ impl ScanSession {
                             &predicate,
                             self.value_type,
                             alignment,
+                            suffix,
                             cancel,
                             &mut buffers,
                         );
@@ -552,7 +641,17 @@ impl ScanSession {
             },
         };
         self.width = predicate.width;
+        let mut count = 0;
+        let cumulative = blocks
+            .iter()
+            .map(|block| {
+                count += block.matches;
+                count
+            })
+            .collect();
         self.generation = Some(Arc::new(Generation {
+            cumulative,
+            page_cache: Mutex::new(None),
             directory: stage,
             blocks,
             stats: stats.clone(),
@@ -593,6 +692,10 @@ impl ScanSession {
                     .executable
                     .is_some_and(|v| v != region.executable)
                 || self.options.kind.is_some_and(|v| v != region.kind)
+                || self
+                    .options
+                    .copy_on_write
+                    .is_some_and(|v| region.copy_on_write != Some(v))
             {
                 continue;
             }
@@ -633,62 +736,33 @@ impl ScanSession {
         Ok(blocks)
     }
     pub fn page(&self, offset: u64, limit: usize) -> Result<Vec<ScanResult>> {
-        if limit > 100_000 {
-            return Err(invalid("page limit exceeds 100000"));
+        self.view()?.page(offset, limit)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct AddressSuffix {
+    mask: u64,
+    value: u64,
+}
+impl AddressSuffix {
+    pub fn parse(input: Option<&str>) -> Result<Option<Self>> {
+        let Some(input) = input else {
+            return Ok(None);
+        };
+        let input = input
+            .strip_prefix("0x")
+            .or_else(|| input.strip_prefix("0X"))
+            .unwrap_or(input);
+        if input.is_empty() || input.len() > 16 || !input.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(invalid("address suffix must contain 1..16 hex digits"));
         }
-        let generation = self
-            .generation
-            .as_ref()
-            .ok_or_else(|| invalid("no scan results"))?;
-        let mut remaining = offset;
-        let mut output = Vec::new();
-        if limit == 0 {
-            return Ok(output);
-        }
-        for block in &generation.blocks {
-            if remaining >= block.matches {
-                remaining -= block.matches;
-                continue;
-            }
-            let mut file = open_snapshot(generation.directory.path(), block)?;
-            if matches!(block.storage, SnapshotStorage::Sparse) {
-                let mut records = vec![0; block.snapshot_bytes as usize];
-                file.read_exact(&mut records)?;
-                for record in records.chunks_exact(8 + self.width) {
-                    if remaining > 0 {
-                        remaining -= 1;
-                        continue;
-                    }
-                    if output.len() == limit {
-                        return Ok(output);
-                    }
-                    let i = sparse_offset(record, block, self.width)?;
-                    output.push(ScanResult {
-                        address: block.base + i as u64,
-                        value: self.value_type.format(&record[8..]),
-                    });
-                }
-                continue;
-            }
-            let mut data = vec![0; block.read_len];
-            let mut mask = vec![0; block.body.div_ceil(8)];
-            file.read_exact(&mut data)?;
-            file.read_exact(&mut mask)?;
-            for i in candidate_offsets(&mask) {
-                if remaining > 0 {
-                    remaining -= 1;
-                    continue;
-                }
-                if output.len() == limit {
-                    return Ok(output);
-                }
-                output.push(ScanResult {
-                    address: block.base + i as u64,
-                    value: self.value_type.format(&data[i..i + self.width]),
-                });
-            }
-        }
-        Ok(output)
+        let value = u64::from_str_radix(input, 16).map_err(|e| invalid(e.to_string()))?;
+        let mask = u64::MAX >> (64 - input.len() * 4);
+        Ok(Some(Self { mask, value }))
+    }
+    pub fn matches(self, address: u64) -> bool {
+        address & self.mask == self.value
     }
 }
 
@@ -821,6 +895,7 @@ fn process_block(
     predicate: &Predicate,
     ty: ValueType,
     alignment: usize,
+    suffix: Option<AddressSuffix>,
     cancel: &Cancellation,
     b: &mut Buffers,
 ) -> Result<Block> {
@@ -872,31 +947,39 @@ fn process_block(
     }
     let snapshot_read_seconds = snapshot_started.elapsed().as_secs_f64();
     let match_started = Instant::now();
-    let mut matches = 0;
-    let first_offset = (alignment as u64 - block.base % alignment as u64) % alignment as u64;
-    for (ordinal, i) in (first_offset as usize..block.body)
-        .step_by(alignment)
-        .enumerate()
-    {
-        if ordinal % 16384 == 0 {
-            cancel.check()?;
-        }
-        if i + predicate.width > block.read_len || (previous.is_some() && !bit(&b.old_mask, i)) {
-            continue;
-        }
-        if !all_read && b.valid[i..i + predicate.width].contains(&0) {
-            continue;
-        }
-        let old = if previous.is_some() {
-            &b.old[i..i + predicate.width]
-        } else {
-            &[]
-        };
-        if predicate.matches(ty, &b.data[i..i + predicate.width], old) {
-            set_bit(&mut b.mask, i);
-            matches += 1;
-        }
-    }
+    // Select optional filtering and native exact matching once per block.
+    // The common exact loop need not dispatch rounding or scan modes per value.
+    let native_exact = predicate.query.mode == ScanMode::Exact
+        && predicate.float.is_none()
+        && predicate.pattern.is_none();
+    type BlockMatcher = fn(
+        &Block,
+        bool,
+        &Predicate,
+        ValueType,
+        usize,
+        Option<AddressSuffix>,
+        bool,
+        &Cancellation,
+        &mut Buffers,
+    ) -> Result<u64>;
+    let matcher: BlockMatcher = match (suffix.is_some(), native_exact) {
+        (true, true) => match_block::<true, true>,
+        (true, false) => match_block::<true, false>,
+        (false, true) => match_block::<false, true>,
+        (false, false) => match_block::<false, false>,
+    };
+    let matches = matcher(
+        block,
+        previous.is_some(),
+        predicate,
+        ty,
+        alignment,
+        suffix,
+        all_read,
+        cancel,
+        b,
+    )?;
     let match_seconds = match_started.elapsed().as_secs_f64();
     let snapshot_started = Instant::now();
     let (storage, snapshot_bytes, location) = save_snapshot(writer, predicate.width, matches, b)?;
@@ -919,4 +1002,56 @@ fn process_block(
         },
         ..block.clone()
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn match_block<const FILTER_SUFFIX: bool, const NATIVE_EXACT: bool>(
+    block: &Block,
+    previous: bool,
+    predicate: &Predicate,
+    ty: ValueType,
+    alignment: usize,
+    suffix: Option<AddressSuffix>,
+    all_read: bool,
+    cancel: &Cancellation,
+    b: &mut Buffers,
+) -> Result<u64> {
+    let mut matches = 0;
+    let first_offset = (alignment as u64 - block.base % alignment as u64) % alignment as u64;
+    for (ordinal, i) in (first_offset as usize..block.body)
+        .step_by(alignment)
+        .enumerate()
+    {
+        if ordinal % 16384 == 0 {
+            cancel.check()?;
+        }
+        if i + predicate.width > block.read_len || (previous && !bit(&b.old_mask, i)) {
+            continue;
+        }
+        if FILTER_SUFFIX && suffix.is_some_and(|suffix| !suffix.matches(block.base + i as u64)) {
+            continue;
+        }
+        if !all_read && b.valid[i..i + predicate.width].contains(&0) {
+            continue;
+        }
+        let accepted = if NATIVE_EXACT {
+            ty.compare(
+                &b.data[i..i + predicate.width],
+                &predicate.low,
+                predicate.query.epsilon,
+            ) == Some(Ordering::Equal)
+        } else {
+            let old = if previous {
+                &b.old[i..i + predicate.width]
+            } else {
+                &[]
+            };
+            predicate.matches(ty, &b.data[i..i + predicate.width], old)
+        };
+        if accepted {
+            set_bit(&mut b.mask, i);
+            matches += 1;
+        }
+    }
+    Ok(matches)
 }

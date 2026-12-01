@@ -1,0 +1,12 @@
+{
+  "captured_at": "2026-11-30T23:19:39.7206486+08:00",
+  "cpu_name": "12th Gen Intel(R) Core(TM) i5-12500",
+  "processor_identifier": "Intel64 Family 6 Model 151 Stepping 5, GenuineIntel",
+  "logical_processors": 12,
+  "operating_system": "Microsoft Windows 10.0.22631",
+  "architecture": "X64",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "measurement_volume": "D:",
+  "notes": "Hardware metadata captured after the main scan screens, on the same host. Available RAM, CPU frequency, thermal state, and filesystem cache state were not fixed or normalized.",
+  "physical_memory_gib": 7.695041656494141
+}

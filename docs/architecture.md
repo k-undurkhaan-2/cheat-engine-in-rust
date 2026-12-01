@@ -124,7 +124,7 @@ keep incomplete frames invisible. See [format](snapshot-format.md) for layouts,
 ownership, time semantics and publication order.
 
 `CeApiV2` embeds the unchanged 112-byte V1 prefix and adds `snapshot_capture` at
-offset 112. The loader selects version 1 or 2 from the existing version export.
+offset 112. The loader selects version 1, 2 or 3 from the existing version export.
 V1 DLLs still receive a V1 header. V2 DLLs receive version 2 and size 120 and use
 `CER_ENTRY_V2`. Request JSON is bounded at 16 MiB; optional native scan handles pin
 their generation without keeping the handle map locked during capture. Callback
@@ -134,3 +134,35 @@ The isolated host bootstrap copies read-only CT XML as well as startup symbols
 and the duplicated process handle. It parses CT definitions without executing
 scripts. Both execution modes then call the identical core collector. Host kill
 can leave staging/orphan files, which offline readers ignore.
+
+## Phase 3 extensions
+
+`CeApiV3` retains the 120-byte V2 prefix and appends four callbacks, making a
+152-byte x64 table. JSON control requests use an explicit request version and
+produce separately readable/closable response handles, so buffer sizing does
+not replay a mutation. Raw scan pages fill caller-owned address/value arrays.
+Both native modes take an independent CT definition copy at entry. The shared
+pointer command dispatcher supplies map/search/rescan and file export, while
+adding records to the parent CT remains a CLI/Lua operation.
+
+`ScanView` pins an immutable completed generation. Prefix counts locate the
+first result block; sparse pages seek to fixed-width sample records; dense pages
+reuse one block and its bitmap rank index. Formatted pages are layered over raw
+pages. Online scans and snapshot collectors use the same typed predicates.
+New snapshot metadata uses V2; the payload layouts and V1 readers are retained.
+
+`ce-core::pointer` streams live or valid snapshot bytes into address/value
+indices, externally sorts inverse values, and publishes versioned datasets by
+renaming sibling staging directories. Reverse traversal keeps a path-local slot
+set, preserving shared subgraphs. Results are streamed, externally sorted and
+deduplicated before stable page indices are published. Rescan distinguishes
+definite target mismatch from unresolved identity/module/coverage cases. See
+[phase 3](phase3.md) for schemas, defaults and CT offset order.
+
+Lua backend features are mutually exclusive and all bindings share one source.
+The two release executables select the backend before creating a session. Each
+MemScan owns a Rust worker and child cancellation token; workers never enter
+Lua. FoundLists pin completed generations independently. Script completion joins
+unfinished scans and runtime destruction releases them. CT batches snapshot
+their ID selection once, use the table's derived index, and release the table
+lock before calling Lua scripts.

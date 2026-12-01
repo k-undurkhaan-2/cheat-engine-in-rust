@@ -3,6 +3,11 @@ name = "ce-cli"
 version.workspace = true
 edition.workspace = true
 
+[features]
+default = ["lua53"]
+lua53 = ["ce-lua/lua53"]
+lua54 = ["ce-lua/lua54"]
+
 [dependencies]
 ce-core.workspace = true
 ce-lua.workspace = true

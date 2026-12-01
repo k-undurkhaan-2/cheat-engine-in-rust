@@ -11,4 +11,6 @@ Desktop.ini
 
 # Generated analysis data and Python bytecode
 **/*.cersnap/
+**/*.cerptrmap/
+**/*.cerptr/
 **/__pycache__/

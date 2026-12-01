@@ -16,12 +16,8 @@ impl Record {
             .map_err(lua_error)
     }
     fn set(&self, key: &str, value: &str) -> mlua::Result<()> {
-        self.context.freezes.remove(self.id);
         self.context
-            .table
-            .lock()
-            .map_err(lua_error)?
-            .set(self.id, key, value)
+            .set_record_field(self.id, key, value)
             .map_err(lua_error)
     }
     fn value(&self) -> mlua::Result<String> {

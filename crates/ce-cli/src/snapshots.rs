@@ -63,6 +63,12 @@ pub struct CaptureArgs {
     #[arg(long)]
     epsilon: Option<f64>,
     #[arg(long)]
+    rounding: Option<FloatMatchMode>,
+    #[arg(long)]
+    copy_on_write: Option<bool>,
+    #[arg(long)]
+    address_suffix: Option<String>,
+    #[arg(long)]
     start: Option<String>,
     #[arg(long)]
     end: Option<String>,
@@ -151,6 +157,7 @@ impl CaptureArgs {
                             .value_type
                             .ok_or_else(|| invalid("--source scan requires --type"))?,
                         query: ScanQuery {
+                            rounding: self.rounding.unwrap_or_default(),
                             mode: self.scan_mode.unwrap_or(ScanMode::Exact),
                             value: self.value.clone().unwrap_or_default(),
                             upper: self.upper.clone(),
@@ -196,11 +203,15 @@ impl CaptureArgs {
             if let Some(epsilon) = self.epsilon {
                 query.epsilon = epsilon;
             }
+            if let Some(rounding) = self.rounding {
+                query.rounding = rounding;
+            }
         } else if self.value_type.is_some()
             || self.value.is_some()
             || self.scan_mode.is_some()
             || self.upper.is_some()
             || self.epsilon.is_some()
+            || self.rounding.is_some()
         {
             return Err(invalid("scan predicate options require --source scan"));
         }
@@ -218,6 +229,12 @@ impl CaptureArgs {
             }
             if let Some(alignment) = self.alignment {
                 options.alignment = Some(alignment);
+            }
+            if let Some(cow) = self.copy_on_write {
+                options.copy_on_write = Some(cow);
+            }
+            if let Some(suffix) = &self.address_suffix {
+                options.address_suffix = Some(suffix.clone());
             }
             if let Some(writable) = self.writable {
                 options.writable = Some(writable);
@@ -237,6 +254,8 @@ impl CaptureArgs {
             || self.end.is_some()
             || self.module.is_some()
             || self.alignment.is_some()
+            || self.copy_on_write.is_some()
+            || self.address_suffix.is_some()
             || self.writable.is_some()
             || self.executable.is_some()
             || self.kind.is_some()

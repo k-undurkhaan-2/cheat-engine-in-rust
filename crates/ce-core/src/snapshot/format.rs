@@ -8,7 +8,7 @@ use std::{
     sync::atomic::AtomicU64,
 };
 
-pub const SNAPSHOT_VERSION: u32 = 1;
+pub const SNAPSHOT_VERSION: u32 = 2;
 pub(crate) const MAX_JSON: u64 = 16 * 1024 * 1024;
 pub(crate) const NONE: u64 = u64::MAX;
 
@@ -95,6 +95,24 @@ fn chunk() -> usize {
     1024 * 1024
 }
 impl SnapshotRequest {
+    pub fn requires_v2(&self) -> bool {
+        let options_new = |o: &ScanOptions| o.copy_on_write.is_some() || o.address_suffix.is_some();
+        match &self.source {
+            SnapshotSource::Scan { query, options, .. } => {
+                options_new(options)
+                    || query.rounding != FloatMatchMode::Native
+                    || matches!(
+                        query.mode,
+                        ScanMode::GreaterThan
+                            | ScanMode::LessThan
+                            | ScanMode::IncreasedBy
+                            | ScanMode::DecreasedBy
+                    )
+            }
+            SnapshotSource::Regions { options } => options_new(options),
+            _ => false,
+        }
+    }
     pub fn new(output: PathBuf, mode: SnapshotMode, source: SnapshotSource) -> Self {
         Self {
             output,
@@ -220,6 +238,8 @@ pub struct SnapshotRegion {
     pub readable: bool,
     pub writable: bool,
     pub executable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_on_write: Option<bool>,
     pub kind: RegionKind,
 }
 impl From<MemoryRegion> for SnapshotRegion {
@@ -230,6 +250,7 @@ impl From<MemoryRegion> for SnapshotRegion {
             readable: r.readable,
             writable: r.writable,
             executable: r.executable,
+            copy_on_write: r.copy_on_write,
             kind: r.kind,
         }
     }

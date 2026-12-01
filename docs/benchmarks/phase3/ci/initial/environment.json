@@ -1,0 +1,15 @@
+{
+  "captured_at": "2026-11-30T16:48:33.364384+00:00",
+  "cpu_name": "AMD EPYC 7763 64-Core Processor                ",
+  "logical_processors": 4,
+  "operating_system": "Windows-2025Server-10.0.26100-SP0",
+  "architecture": "AMD64",
+  "physical_memory_bytes": 17174360064,
+  "available_memory_bytes": 14304514048,
+  "memory_load_percent": 16,
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "source_revision": "dd417f0620fd7d4ed94a0e9d0b21a9f6efc0a9d9",
+  "github_run_id": "46464492117",
+  "github_run_attempt": "1",
+  "notes": "Captured before serial measurements, after baseline compilation. Available memory is a point-in-time observation, not a reserved budget. Filesystem caches are not flushed."
+}

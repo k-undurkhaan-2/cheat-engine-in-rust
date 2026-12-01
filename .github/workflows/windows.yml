@@ -5,6 +5,9 @@ permissions:
 jobs:
   verify:
     runs-on: windows-latest
+    strategy:
+      matrix:
+        lua: [lua53, lua54]
     steps:
       - uses: actions/checkout@v4
       - name: Install pinned Rust toolchain
@@ -15,13 +18,95 @@ jobs:
       - name: Build x86 fixture
         run: cargo build --locked -p ce-cli --bin cer-test-target --target i686-pc-windows-msvc
       - name: Lint
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --no-default-features --features ce-cli/${{ matrix.lua }},ce-lua/${{ matrix.lua }} -- -D warnings
       - name: Test
-        run: cargo test --locked --workspace
+        run: cargo test --locked --workspace --no-default-features --features ce-cli/${{ matrix.lua }},ce-lua/${{ matrix.lua }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Verify Python snapshot reader against Rust
         run: python scripts/verify_snapshot_python.py
       - name: Build release
-        run: cargo build --locked --workspace --release
+        run: cargo build --locked --workspace --release --no-default-features --features ce-cli/${{ matrix.lua }},ce-lua/${{ matrix.lua }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries-${{ matrix.lua }}
+          path: target/release/*.exe
+  package:
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: binaries-lua53
+          path: target/lua53/release
+      - uses: actions/download-artifact@v4
+        with:
+          name: binaries-lua54
+          path: target/lua54/release
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Assemble and verify dual-runtime distribution
+        shell: pwsh
+        run: |
+          ./scripts/package.ps1 -SkipBuild
+          python scripts/verify_package.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cer-windows-x64
+          path: target/dist/cer
+  benchmark:
+    if: github.event_name == 'pull_request'
+    needs: verify
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Select performance-relevant updates
+        id: scope
+        shell: pwsh
+        env:
+          PR_ACTION: ${{ github.event.action }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          $files = @(git diff-tree --no-commit-id --name-only -r $env:PR_HEAD)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $run = $env:PR_ACTION -eq 'opened' -or @($files | Where-Object { $_ -match '^(crates/|sdk/|scripts/|\.github/workflows/|Cargo\.(toml|lock)$|rust-toolchain\.toml$)' }).Count -gt 0
+          "run=$($run.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+      - uses: actions/download-artifact@v4
+        if: steps.scope.outputs.run == 'true'
+        with:
+          name: binaries-lua53
+          path: target/current/release
+      - uses: actions/checkout@v4
+        if: steps.scope.outputs.run == 'true'
+        with:
+          ref: 4cf6246270ce5eccd7f640a8d5cd0abbf2b3ce4e
+          path: target/baseline-source
+      - uses: actions/setup-python@v5
+        if: steps.scope.outputs.run == 'true'
+        with:
+          python-version: '3.12'
+      - name: Build retained baseline
+        if: steps.scope.outputs.run == 'true'
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --workspace --release --manifest-path target/baseline-source/Cargo.toml --target-dir target/baseline-build
+      - name: Measure baseline and current release serially
+        if: steps.scope.outputs.run == 'true'
+        shell: pwsh
+        run: |
+          ./scripts/measure-clean-scans.ps1 -BeforeExecutable target/baseline-build/release/cer.exe -AfterExecutable target/current/release/cer.exe -OutputDirectory target/benchmarks/ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content -LiteralPath target/benchmarks/ci/report.md -Raw | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.scope.outputs.run == 'true'
+        with:
+          name: phase3-benchmarks
+          path: target/benchmarks/ci

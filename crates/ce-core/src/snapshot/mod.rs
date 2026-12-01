@@ -2,7 +2,7 @@
 mod capture;
 mod format;
 mod reader;
-mod sort;
+pub(crate) mod sort;
 pub use capture::capture_snapshot;
 pub use format::*;
 pub use reader::{SnapshotDiffStats, SnapshotReader, diff_snapshots};

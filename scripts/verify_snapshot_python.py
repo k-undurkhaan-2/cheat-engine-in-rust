@@ -1,9 +1,11 @@
 """Cross-language format regression, using controlled x64/x86 fixture processes."""
 import argparse
 import json
+import hashlib
 from pathlib import Path
 import subprocess
 import sys
+import shutil
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sdk" / "python"))
@@ -76,6 +78,29 @@ def main():
                         address_path = root / "addresses.jsonl"
                         assert address_file(dataset, 0, address_path, 10)["records"] == 1
                         assert json.loads(address_path.read_text(encoding="utf-8"))["address"] == f"0x{base:016X}"
+                # V1 uses identical payload layouts but lacks COW metadata and
+                # the new query semantics. Verify both readers against it too.
+                legacy_root = root / "legacy.cersnap"
+                shutil.copytree(root / "memory-regions-fixed.cersnap", legacy_root)
+                manifest = json.loads((legacy_root / "manifest.json").read_text())
+                manifest["version"] = 1
+                for reference in manifest["frames"]:
+                    path = legacy_root / reference["directory"] / "frame.json"
+                    frame = json.loads(path.read_text())
+                    frame["version"] = 1
+                    for region in frame["regions"]:
+                        region.pop("copy_on_write", None)
+                    payload = json.dumps(frame).encode()
+                    path.write_bytes(payload)
+                    reference["sha256"] = hashlib.sha256(payload).hexdigest()
+                (legacy_root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+                legacy = Dataset(legacy_root)
+                legacy.verify()
+                cer("snapshot", "verify", legacy_root)
+                export = root / "legacy.jsonl"
+                cer("snapshot", "export", legacy_root, "--output", export)
+                rust = [json.loads(line) for line in export.read_text().splitlines() if json.loads(line)["kind"] == "block"]
+                assert [(r["bytes"], r["valid"]) for r in rust] == [(r["bytes"], r["valid"]) for r in legacy.iter_samples(0)]
                 corrupt = Dataset(root / "exact-pool-fixed.cersnap")
                 with (corrupt.directory(0) / "pool.bin").open("r+b") as file:
                     file.write(b"broken")

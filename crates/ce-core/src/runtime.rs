@@ -11,8 +11,11 @@ use std::{
 };
 
 #[derive(Clone, Default)]
-pub struct Cancellation(Arc<AtomicBool>);
+pub struct Cancellation(Arc<AtomicBool>, Option<Arc<Cancellation>>);
 impl Cancellation {
+    pub fn child(&self) -> Self {
+        Self(Arc::default(), Some(Arc::new(self.clone())))
+    }
     pub fn reset(&self) {
         self.0.store(false, Ordering::Release);
     }
@@ -21,6 +24,7 @@ impl Cancellation {
     }
     pub fn is_cancelled(&self) -> bool {
         self.0.load(Ordering::Acquire)
+            || self.1.as_ref().is_some_and(|parent| parent.is_cancelled())
     }
     pub fn check(&self) -> Result<()> {
         if self.is_cancelled() {
