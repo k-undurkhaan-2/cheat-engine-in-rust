@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "return_type": "i32",
+  "args": [
+    { "type": "i32", "value": "7" },
+    { "type": "i32", "value": "35" }
+  ]
+}

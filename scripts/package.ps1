@@ -1,4 +1,4 @@
-param([string]$Output = "$PSScriptRoot\..\target\dist\cer", [switch]$SkipBuild)
+param([string]$Output = "$PSScriptRoot\..\target\dist\cer", [switch]$SkipBuild, [switch]$SkipRuntimeVerification)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\env.ps1"
 $packageRoot = Split-Path -Parent $PSScriptRoot
@@ -10,6 +10,7 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "Build failed: $backend" }
         }
     }
+    if (-not $SkipBuild) { & "$PSScriptRoot\build-phase4-dlls.ps1" }
     New-Item -ItemType Directory -Path $Output -Force | Out-Null
     Copy-Item -LiteralPath 'target/lua53/release/cer.exe' -Destination (Join-Path $Output 'cer.exe')
     Copy-Item -LiteralPath 'target/lua54/release/cer.exe' -Destination (Join-Path $Output 'cer-lua54.exe')
@@ -28,10 +29,15 @@ try {
             Copy-Item -LiteralPath $file.FullName -Destination $destination -Force
         }
     }
-    foreach ($version in @('5.3', '5.4')) {
+    $dllOutput = Join-Path $Output 'examples\dll\bin'
+    New-Item -ItemType Directory -Path $dllOutput -Force | Out-Null
+    foreach ($name in @('ordinary','cer-v1','cer-v2','cer-v3','dependency','dependent')) {
+        Copy-Item -LiteralPath "target/phase4/dlls/$name.dll" -Destination $dllOutput -Force
+    }
+    if (-not $SkipRuntimeVerification) { foreach ($version in @('5.3', '5.4')) {
         $actual = & (Join-Path $Output 'cer.exe') --lua-version $version --json runtime | ConvertFrom-Json
         if ($LASTEXITCODE -ne 0 -or $actual.lua_version -ne $version) { throw "Backend verification failed: $version" }
-    }
+    } }
     Write-Host "Package: $Output"
 } finally {
     Pop-Location

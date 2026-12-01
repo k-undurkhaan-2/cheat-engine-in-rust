@@ -431,6 +431,17 @@ unsafe extern "C" fn log(ctx: *mut c_void, text: *const u8, length: u64) -> CeSt
 }
 
 pub fn run_in_process(dll: &Path, context: ScriptContext) -> Result<i32> {
+    match crate::invoke_dll(
+        dll,
+        &crate::DllInvocation::Cer,
+        crate::NativeContext::from_script(context),
+    )? {
+        crate::DllResult::Cer { return_code } => Ok(return_code),
+        _ => unreachable!("CER invocation returned a C export result"),
+    }
+}
+
+pub(crate) fn run_cer(library: &libloading::Library, context: ScriptContext) -> Result<i32> {
     context.check()?;
     let table = context
         .table
@@ -465,11 +476,9 @@ pub fn run_in_process(dll: &Path, context: ScriptContext) -> Result<i32> {
         should_stop,
         log,
     };
-    let path = dll.canonicalize()?;
     // Native scripts are trusted code. The library and state outlive the entry invocation;
     // scripts must join their own threads before returning and must not retain API pointers.
     unsafe {
-        let library = libloading::Library::new(path).map_err(|e| Error::Script(e.to_string()))?;
         let version: libloading::Symbol<unsafe extern "C" fn() -> u32> = library
             .get(b"ce_script_abi_version\0")
             .map_err(|e| Error::Script(e.to_string()))?;

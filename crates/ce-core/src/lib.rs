@@ -50,6 +50,11 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error("script failed: {0}")]
     Script(String),
+    #[error("{source}")]
+    ScriptOutput {
+        source: Box<Error>,
+        logs: Vec<String>,
+    },
 }
 
 pub fn invalid(message: impl Into<String>) -> Error {

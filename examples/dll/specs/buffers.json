@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "return_type": "void",
+  "args": [
+    { "type": "buffer", "direction": "in", "size": 2, "hex": "abcd" },
+    { "type": "u32", "value": "2" },
+    { "type": "buffer", "direction": "out", "size": 4 },
+    { "type": "u32", "value": "4" },
+    { "type": "buffer", "direction": "inout", "size": 3, "hex": "00ff55" },
+    { "type": "u32", "value": "3" }
+  ]
+}

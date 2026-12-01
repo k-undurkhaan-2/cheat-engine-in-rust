@@ -40,6 +40,10 @@ override its path. Release artifacts are `target/release/cer.exe`,
 `cer.exe`. Running an existing C++ DLL uses no compiler, but the CLI's `cpp`
 command compiles source and therefore requires the Build Tools.
 
+Prebuilt executables require the x64 Visual C++ v14 runtime and Windows CRT
+(`VCRUNTIME140.dll` is still an import). Build Tools are not required to execute
+`dll run`/`dll call`; see [runtime prerequisites](docs/dll-calls.md#loading-and-building-examples).
+
 The dual-runtime package includes `cer.exe` (5.3), `cer-lua54.exe` (5.4), the C++
 host, SDK, examples and documentation. `cer --lua-version 5.4 --pid <PID>` chooses
 5.4 before attaching. `cer --json runtime` reports the active backend. Keep both
@@ -170,3 +174,26 @@ locate a bottleneck and must not be added together as end-to-end or CPU time.
 
 The current scope excludes GUI functionality, Linux, full Auto Assembler, debugger/driver
 features, and code execution inside the target process.
+## Precompiled DLL support (phase 4)
+
+Run an existing CER V1–V3 script DLL, or call a declared ordinary C export without
+attaching a target:
+
+```powershell
+cer --pid 1234 dll run .\script.dll --mode isolated
+cer dll call .\ordinary.dll --entry add --spec .\examples\dll\specs\add.json
+```
+
+Both accept `--mode isolated|inproc`, `--timeout-ms` (default 30000), and
+`--background`, with REPL, command-file, JSON and job-control support. C calls
+cover integers, floats, UTF-8/UTF-16, null pointers and byte buffers from a strict
+versioned JSON spec. DLL execution needs no compiler. `cpp` continues to compile
+source. See [DLL usage](docs/dll-calls.md) and the [phase 4 design and validation
+boundary](docs/phase4.md). Release packages include precompiled demonstration DLLs.
+
+The x64 injection prototype is an independent Cargo example with an owned test
+target; it does not add a general injected mode. The Windows GitHub Actions
+workflow runs the DLL acceptance suite for both Lua backends, five controlled
+probe scenarios, and compiler-free release-package calls. Runtime checks run on
+GitHub-hosted Windows runners; local checks remain limited to static analysis,
+unit tests and builds. See [CI checks and evidence](docs/phase4-ci.md).

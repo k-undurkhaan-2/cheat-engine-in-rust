@@ -8,6 +8,81 @@ import subprocess
 import sys
 import tempfile
 import time
+import struct
+import hashlib
+import os
+
+
+def verify_static(package):
+    """Inspect package contents and PE imports without launching any executable."""
+    root = Path(package).resolve()
+    required = ["cer.exe", "cer-lua54.exe", "cer-script-host.exe", "cer-test-target.exe",
+                "sdk/cer.hpp", "docs/phase4.md", "docs/dll-calls.md",
+                "examples/dll/specs/add.json", "examples/dll/specs/buffers.json"]
+    required += [f"examples/dll/bin/{name}.dll" for name in
+                 ("ordinary", "cer-v1", "cer-v2", "cer-v3", "dependency", "dependent")]
+    files = {}
+    for name in required:
+        data = (root / name).read_bytes()
+        assert data, f"empty package file: {name}"
+        item = {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        if name.endswith((".exe", ".dll")):
+            assert data[:2] == b"MZ", name
+            pe = struct.unpack_from("<I", data, 60)[0]
+            assert data[pe:pe+4] == b"PE\0\0", name
+            machine, count = struct.unpack_from("<HH", data, pe+4)
+            assert machine == 0x8664, f"not x64: {name}"
+            optional_size, flags = struct.unpack_from("<HH", data, pe+20)
+            assert bool(flags & 0x2000) == name.endswith(".dll"), name
+            optional = pe+24
+            assert struct.unpack_from("<H", data, optional)[0] == 0x20B, name
+            sections = []
+            for i in range(count):
+                offset = optional+optional_size+i*40
+                virtual_size, rva, size, raw = struct.unpack_from("<IIII", data, offset+8)
+                sections.append((rva, max(size, virtual_size), raw, size))
+
+            def file_offset(rva, length=1):
+                for start, span, raw, size in sections:
+                    if start <= rva and rva+length <= start+span:
+                        assert rva-start+length <= size, "RVA outside file-backed section"
+                        result = raw+rva-start
+                        assert result+length <= len(data), "truncated PE"
+                        return result
+                raise AssertionError(f"unmapped RVA {rva:#x} in {name}")
+
+            imports = []
+            import_rva, import_size = struct.unpack_from("<II", data, optional+120)
+            if import_rva:
+                for index in range(import_size//20):
+                    descriptor = file_offset(import_rva+index*20, 20)
+                    words = struct.unpack_from("<IIIII", data, descriptor)
+                    if not any(words):
+                        break
+                    offset = file_offset(words[3])
+                    end = data.index(b"\0", offset, min(len(data), offset+512))
+                    imports.append(data[offset:end].decode("ascii"))
+            assert not any("ffi" in imp.lower() for imp in imports), "libffi must be statically linked"
+            item["imports"] = imports
+            if name.endswith(".dll"):
+                export_rva = struct.unpack_from("<I", data, optional+112)[0]
+                directory = file_offset(export_rva, 40)
+                name_count = struct.unpack_from("<I", data, directory+24)[0]
+                names_rva = struct.unpack_from("<I", data, directory+32)[0]
+                names = file_offset(names_rva, name_count*4)
+                exports = []
+                for i in range(name_count):
+                    offset = file_offset(struct.unpack_from("<I", data, names+i*4)[0])
+                    end = data.index(b"\0", offset, min(len(data), offset+512))
+                    exports.append(data[offset:end].decode("ascii"))
+                expected = {"ordinary": {"add", "answer", "mixed", "buffers", "utf8_length", "utf16_length"},
+                            "dependency": {"adjacent_value"}, "dependent": {"with_dependency"}}
+                required_exports = expected.get(Path(name).stem, {"ce_script_abi_version", "ce_script_main"})
+                assert required_exports <= set(exports), f"missing C exports in {name}"
+                item["exports"] = exports
+        files[name] = item
+    print(json.dumps({"verified": True, "verification": "static package contents and PE imports only",
+                      "runtime_executed": False, "files": files}, ensure_ascii=False))
 
 
 def ctrlc_worker(exe, pid, directory, version):
@@ -44,13 +119,35 @@ def main(package):
             shutil.copy2(package / name, root / name)
         exe = root / "cer.exe"
 
-        def run(*args, stdin=None, check=True):
-            result = subprocess.run([str(exe), *map(str, args)], input=stdin, cwd=root, capture_output=True, text=True, timeout=30)
+        def run(*args, stdin=None, check=True, env=None):
+            result = subprocess.run([str(exe), *map(str, args)], input=stdin, cwd=root, env=env, capture_output=True, text=True, encoding="utf-8", timeout=30)
             if check:
                 assert result.returncode == 0, (args, result.stdout, result.stderr)
             return result
 
         assert json.loads(run("--json", "runtime").stdout)["lua_version"] == "5.3"
+        dll_dir = root / "DLL examples 中文"
+        shutil.copytree(package / "examples/dll/bin", dll_dir)
+        prototype = root / "add.json"
+        shutil.copy2(package / "examples/dll/specs/add.json", prototype)
+        no_compiler = os.environ.copy()
+        no_compiler["PATH"] = str(Path(os.environ["SystemRoot"]) / "System32")
+        no_compiler["ProgramFiles(x86)"] = str(root / "no compiler")
+        for key in ("VCINSTALLDIR", "INCLUDE", "LIB"):
+            no_compiler.pop(key, None)
+        assert all(shutil.which(name, path=no_compiler["PATH"]) is None
+                   for name in ("cl.exe", "clang.exe", "clang++.exe", "g++.exe"))
+        empty_spec = root / "empty.json"
+        empty_spec.write_text(json.dumps({"version": 1, "return_type": "i32", "args": []}), encoding="utf-8")
+        for version in ("5.3", "5.4"):
+            for mode in ("isolated", "inproc"):
+                called = run("--lua-version", version, "--json", "dll", "call", dll_dir / "ordinary.dll",
+                             "--entry", "add", "--spec", prototype, "--mode", mode, env=no_compiler)
+                result = json.loads(called.stdout)
+                assert result["result"]["invocation"]["return_value"] == {"type": "i32", "value": "42"}
+                adjacent = run("--lua-version", version, "--json", "dll", "call", dll_dir / "dependent.dll",
+                               "--entry", "with_dependency", "--spec", empty_spec, "--mode", mode, env=no_compiler)
+                assert json.loads(adjacent.stdout)["result"]["invocation"]["return_value"] == {"type": "i32", "value": "73"}
         target = subprocess.Popen([str(root / "cer-test-target.exe")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         try:
             info = json.loads(target.stdout.readline())
@@ -66,6 +163,23 @@ def main(package):
                 (root / "fail.lua").write_text("error('expected-package-error')", encoding="utf-8")
                 failed = run("--lua-version", version, "--pid", info["pid"], "--json", "lua", "fail.lua", check=False)
                 assert failed.returncode == 1 and "expected-package-error" in failed.stderr
+            # All CER ABIs use the packaged DLL/host and compiler-free child
+            # environment. Each invocation increments the fixture value once.
+            for version in ("5.3", "5.4"):
+                for mode in ("isolated", "inproc"):
+                    for abi in (1, 2, 3):
+                        library = (dll_dir / f"cer-v{abi}.dll").as_posix()
+                        commands = (f"symbol fixture_value 0x{info['value']:x}\n"
+                                    f'dll run "{library}" --mode {mode}\nwait\nquit\n')
+                        called = run("--lua-version", version, "--pid", info["pid"], "--json",
+                                     stdin=commands, env=no_compiler)
+                        records = [json.loads(line) for line in called.stdout.splitlines() if line.strip()]
+                        results = [record["result"]["invocation"] for record in records
+                                   if "invocation" in record.get("result", {})]
+                        assert len(results) == 1 and results[0]["return_code"] == 0, records
+            target.stdin.write("get\n")
+            target.stdin.flush()
+            assert json.loads(target.stdout.readline())["value"] == 123468
             # A separate hidden console confines CTRL_C_EVENT to this fixture's
             # dispatcher/backend processes. It cannot interrupt the caller.
             startup = subprocess.STARTUPINFO()
@@ -91,7 +205,7 @@ def main(package):
         assert wrong.returncode != 0 and "mismatch" in wrong.stderr.lower()
         wrong_version = run("--lua-version", "5.3", "--lua-dispatched", "999:5.3", "--json", "runtime", check=False)
         assert wrong_version.returncode != 0 and "mismatch" in wrong_version.stderr.lower()
-    print(json.dumps({"verified": True, "lua_versions": ["5.3", "5.4"], "spaces": True, "stdio_cwd_exit": True, "ctrl_c": True, "missing_and_mismatched_companions": True}))
+    print(json.dumps({"verified": True, "lua_versions": ["5.3", "5.4"], "spaces": True, "stdio_cwd_exit": True, "ctrl_c": True, "missing_and_mismatched_companions": True, "precompiled_dll_without_compiler": True, "cer_abis": [1, 2, 3], "dll_modes": ["isolated", "inproc"], "adjacent_dll_dependency": True}))
 
 
 if __name__ == "__main__":
@@ -100,4 +214,9 @@ if __name__ == "__main__":
     else:
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("package", nargs="?", default="target/dist/cer")
-        main(parser.parse_args().package)
+        parser.add_argument("--static-only", action="store_true", help="inspect contents and PE imports; do not execute binaries")
+        args = parser.parse_args()
+        if args.static_only:
+            verify_static(args.package)
+        else:
+            main(args.package)
