@@ -79,7 +79,18 @@ freeze value under the scheduler lock, so a later freeze tick retains the edit.
 
 ## Native scripts
 
-Both execution modes compile the same x64 C++17 DLL. Include `cer.hpp`, implement
+Precompiled x64 DLLs are supported by `dll run` (CER V1–V3, attached x64 or x86
+target) and `dll call` (explicit Windows x64 C prototype, no attachment needed).
+See [DLL calls](dll-calls.md) for numeric, string, buffer, ownership and output
+contracts. Both modes default to an isolated host and a 30-second timeout.
+In-process cancellation waits for the function to return; it cannot force-stop
+or unload a running function. DLL standard-stream writes can interfere with
+in-process JSON output. Ordinary numeric returns are data; CER nonzero returns
+are failures. The independent x64 injection example is a controlled prototype,
+not a supported CLI execution mode or an implementation of target-resident CER.
+Its runtime validation was explicitly deferred; see [phase 4 evidence](phase4.md).
+
+The `cpp` command compiles the same x64 C++17 DLL for both execution modes. Include `cer.hpp`, implement
 `int run(const CeApiV1&)`, and use `CER_ENTRY(run)`. The SDK's typed read/write
 helpers preserve integer widths. Batch callbacks return one status per request.
 The scanner API supports the same typed predicates and paginated result addresses;

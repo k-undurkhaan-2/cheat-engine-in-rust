@@ -1,6 +1,10 @@
 mod abi;
 mod compiler;
+mod dll;
+mod exports;
 mod host;
 pub use abi::*;
 pub use compiler::*;
+pub use dll::*;
+pub use exports::*;
 pub use host::*;

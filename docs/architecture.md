@@ -1,5 +1,12 @@
 # Phase 1 architecture
 
+The original architecture below is extended by the [phase 4 DLL runner and
+controlled injection design](phase4.md). Precompiled CER and ordinary C calls
+share loading, cancellation and reports through `DllInvocation`, `DllResult`
+and `NativeContext`; the ordinary branch does not construct a process session.
+The isolated bootstrap/report are versioned. Win64 FFI owns all arguments until
+return, and only the separate laboratory example creates remote target threads.
+
 ## Components
 
 `ce-core` owns process handles, typed values, address expressions, scan
@@ -94,9 +101,11 @@ own threads and must not retain callbacks, buffers, or contexts after returning.
 In-process cancellation is cooperative; native access violations or noncooperative
 loops can terminate or stall the tool. Native plugins are trusted code.
 
-For isolation, the parent starts `cer-script-host`, duplicates the target handle
-into it, and sends a small bootstrap message on stdin. The worker constructs its
-own core session and calls the same DLL. A temporary JSON report contains logs,
+For CER isolation, the parent starts `cer-script-host`, duplicates the target handle
+into it, and sends a versioned bootstrap message on stdin. The worker constructs its
+own core session and calls the same DLL. The ordinary C branch instead sends an
+explicit prototype and constructs only local argument storage and a native log/
+cancellation context. A temporary JSON report contains typed results, logs,
 timing, and worker resource usage. Native stdout/stderr are captured separately.
 Timeout/cancellation kills and reaps the worker, without injecting code into the
 target process.

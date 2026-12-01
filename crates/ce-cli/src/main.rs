@@ -1,4 +1,5 @@
 mod benchmark;
+mod dll;
 mod lua_backend;
 mod pointers;
 mod snapshots;
@@ -151,6 +152,11 @@ enum Action {
         #[arg(long, default_value = "target/native-cache")]
         cache: PathBuf,
     },
+    /// Execute precompiled x64 DLLs without invoking a compiler.
+    Dll {
+        #[command(subcommand)]
+        action: dll::Action,
+    },
     Symbol {
         name: String,
         address: String,
@@ -269,8 +275,12 @@ impl Session {
     fn stop(&mut self) -> Result<Value> {
         if let Some(job) = self.job.take() {
             job.cancel.cancel();
+            *self.interrupt.lock().expect("interrupt lock") =
+                self.context.as_ref().map(|c| c.cancel.clone());
             match job.handle.join() {
-                Ok(Err(Error::Cancelled)) => Ok(json!({"stopped":true})),
+                Ok(Err(error)) if is_cancelled(&error) => {
+                    Ok(json!({"stopped":true,"logs":error_logs(&error)}))
+                }
                 Ok(result) => result,
                 Err(_) => Err(Error::Script("script thread panicked".into())),
             }
@@ -299,9 +309,13 @@ impl Session {
     }
     fn finish(&mut self) -> Result<Value> {
         if let Some(job) = self.job.take() {
-            job.handle
+            let result = job
+                .handle
                 .join()
-                .map_err(|_| Error::Script("script thread panicked".into()))?
+                .map_err(|_| Error::Script("script thread panicked".into()))?;
+            *self.interrupt.lock().expect("interrupt lock") =
+                self.context.as_ref().map(|c| c.cancel.clone());
+            result
         } else {
             Ok(json!({"running":false}))
         }
@@ -311,13 +325,23 @@ impl Session {
         background: bool,
         task: impl FnOnce(ScriptContext) -> Result<Value> + Send + 'static,
     ) -> Result<Value> {
+        let context = ce_native::NativeContext::from_script(self.context()?);
+        self.start_native_job(background, context, move |context| {
+            task(context.script.unwrap())
+        })
+    }
+    fn start_native_job(
+        &mut self,
+        background: bool,
+        context: ce_native::NativeContext,
+        task: impl FnOnce(ce_native::NativeContext) -> Result<Value> + Send + 'static,
+    ) -> Result<Value> {
         if self.job.as_ref().is_some_and(|j| !j.handle.is_finished()) {
             return Err(invalid("a script is running; use wait or stop first"));
         }
         if self.job.is_some() {
             self.finish()?;
         }
-        let context = self.context()?;
         context.cancel.reset();
         context
             .logs
@@ -325,15 +349,25 @@ impl Session {
             .map_err(|_| invalid("log lock"))?
             .clear();
         let cancel = context.cancel.clone();
+        *self.interrupt.lock().expect("interrupt lock") = Some(cancel.clone());
         self.job = Some(Job {
             pointer_progress: None,
             cancel,
             snapshot_progress: None,
             handle: std::thread::spawn(move || {
-                let result = task(context.clone())?;
-                Ok(
-                    json!({"result":result,"logs":context.logs.lock().map_err(|_|invalid("log lock"))?.clone()}),
-                )
+                let result = task(context.clone());
+                let logs = context
+                    .logs
+                    .lock()
+                    .map_err(|_| invalid("log lock"))?
+                    .clone();
+                match result {
+                    Ok(result) => Ok(json!({"result":result,"logs":logs})),
+                    Err(error) => Err(Error::ScriptOutput {
+                        source: Box::new(error),
+                        logs,
+                    }),
+                }
             }),
         });
         if background || self.interactive {
@@ -523,6 +557,7 @@ impl Session {
                 file.to_string_lossy().into(),
                 background,
             ),
+            Action::Dll { action } => dll::execute(self, action),
             Action::Cpp {
                 file,
                 mode,
@@ -531,20 +566,15 @@ impl Session {
                 background,
                 cache,
             } => {
-                if mode != "inproc" && mode != "isolated" {
-                    return Err(invalid("mode must be inproc or isolated"));
-                }
+                let mode: ce_native::DllMode = mode.parse()?;
                 if timeout_ms == 0 {
                     return Err(invalid("timeout must be positive"));
                 }
                 self.start_job(background,move|context|{
-                    let compiled=ce_native::compile(&file,profile,&cache)?;let started=Instant::now();
-                    if mode=="isolated" {let host=std::env::current_exe()?.with_file_name("cer-script-host.exe");ce_native::run_isolated(&host,&compiled.dll,context,Duration::from_millis(timeout_ms))?;}
-                    else{
-                        let cancel=context.cancel.clone();let finished=Cancellation::default();let timer_finished=finished.clone();let timeout=Duration::from_millis(timeout_ms);
-                        let timer=std::thread::spawn(move||{while !timer_finished.is_cancelled(){if started.elapsed()>=timeout{cancel.cancel();break;}std::thread::sleep(Duration::from_millis(10));}});
-                        let result=ce_native::run_in_process(&compiled.dll,context);finished.cancel();let _=timer.join();result?;
-                    }Ok(json!({"compilation":compiled,"mode":mode,"execution_seconds":started.elapsed().as_secs_f64()}))
+                    let compiled = ce_native::compile(&file, profile, &cache)?;
+                    let host = std::env::current_exe()?.with_file_name("cer-script-host.exe");
+                    let report = ce_native::execute_dll(&host, &compiled.dll, ce_native::DllInvocation::Cer, ce_native::NativeContext::from_script(context), mode, Duration::from_millis(timeout_ms))?;
+                    Ok(json!({"compilation":compiled,"mode":mode,"execution_seconds":report.execution_seconds}))
                 })
             }
             Action::Jobs => Ok(
@@ -751,6 +781,26 @@ fn emit(value: &Value, json_output: bool) {
         );
     }
 }
+fn is_cancelled(error: &Error) -> bool {
+    match error {
+        Error::Cancelled => true,
+        Error::ScriptOutput { source, .. } => is_cancelled(source),
+        _ => false,
+    }
+}
+fn error_logs(error: &Error) -> &[String] {
+    match error {
+        Error::ScriptOutput { logs, .. } => logs,
+        _ => &[],
+    }
+}
+fn error_value(error: &Error) -> Value {
+    if matches!(error, Error::ScriptOutput { .. }) {
+        json!({"error":error.to_string(),"logs":error_logs(error)})
+    } else {
+        json!({"error":error.to_string()})
+    }
+}
 fn run() -> Result<()> {
     let args = Args::parse();
     if let Some(code) =
@@ -779,6 +829,11 @@ fn run() -> Result<()> {
     }
     if let Some(command) = args.command {
         emit(&session.execute(command)?, args.json);
+        // A one-shot CLI invocation cannot leave a managed job behind. Drain a
+        // background job before exit; REPL/batch sessions retain jobs/wait/stop.
+        if session.job.is_some() {
+            emit(&session.finish()?, args.json);
+        }
         return Ok(());
     }
     if let Some(path) = args.commands {
@@ -787,8 +842,17 @@ fn run() -> Result<()> {
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            let quit = execute_line(&mut session, line, args.json)
-                .map_err(|e| invalid(format!("batch line {}: {e}", index + 1)))?;
+            let quit = execute_line(&mut session, line, args.json).map_err(|e| {
+                let message = invalid(format!("batch line {}: {e}", index + 1));
+                if let Error::ScriptOutput { logs, .. } = e {
+                    Error::ScriptOutput {
+                        source: Box::new(message),
+                        logs,
+                    }
+                } else {
+                    message
+                }
+            })?;
             if quit {
                 break;
             }
@@ -817,7 +881,7 @@ fn run() -> Result<()> {
                     break;
                 }
             }
-            Err(error) => emit(&json!({"error":error.to_string()}), args.json),
+            Err(error) => emit(&error_value(&error), args.json),
         }
     }
     Ok(())
@@ -889,7 +953,96 @@ fn execute_line(session: &mut Session, line: &str, json_output: bool) -> Result<
 }
 fn main() {
     if let Err(error) = run() {
-        eprintln!("{}", json!({"error":error.to_string()}));
+        eprintln!("{}", error_value(&error));
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod dll_tests {
+    use super::*;
+    #[test]
+    fn dll_commands_parse_in_startup_and_session_forms() {
+        let args = Args::try_parse_from([
+            "cer",
+            "dll",
+            "call",
+            "sample.dll",
+            "--entry",
+            "add",
+            "--spec",
+            "spec.json",
+        ])
+        .unwrap();
+        assert!(args.pid.is_none());
+        assert!(matches!(
+            args.command,
+            Some(Action::Dll {
+                action: dll::Action::Call { .. }
+            })
+        ));
+        assert!(matches!(
+            parse_command("--pid 123 dll run '中文 sample.dll' --mode inproc --background")
+                .unwrap(),
+            SessionCommand::Execute {
+                pid: Some(123),
+                action: Action::Dll {
+                    action: dll::Action::Run { .. }
+                }
+            }
+        ));
+        assert!(
+            Args::try_parse_from(["cer", "dll", "run", "x.dll", "--mode", "injected"]).is_err()
+        );
+        assert!(Args::try_parse_from(["cer", "dll", "call", "x.dll", "--entry", "f"]).is_err());
+    }
+    #[test]
+    fn targetless_job_uses_its_own_cancel_logs_and_wait() {
+        let mut session = Session {
+            context: None,
+            lua: None,
+            scan: None,
+            job: None,
+            interrupt: Arc::default(),
+            interactive: false,
+        };
+        let context = ce_native::NativeContext::default();
+        let logs = context.logs.clone();
+        session
+            .start_native_job(true, context, move |context| {
+                assert!(context.script.is_none());
+                logs.lock().unwrap().push("ordinary job".into());
+                while !context.cancel.is_cancelled() {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                context.cancel.check()?;
+                Ok(json!({}))
+            })
+            .unwrap();
+        assert_eq!(session.execute(Action::Jobs).unwrap()["running"], true);
+        assert_eq!(session.stop().unwrap()["stopped"], true);
+        assert!(session.interrupt.lock().unwrap().is_none());
+        let result = session
+            .start_native_job(false, ce_native::NativeContext::default(), |context| {
+                context.logs.lock().unwrap().push("returned".into());
+                Ok(json!({"value":7}))
+            })
+            .unwrap();
+        assert_eq!(result["result"]["value"], 7);
+        assert_eq!(result["logs"], json!(["returned"]));
+        let error = session
+            .start_native_job(false, ce_native::NativeContext::default(), |context| {
+                context
+                    .logs
+                    .lock()
+                    .unwrap()
+                    .push("captured before failure".into());
+                Err(Error::Script("expected".into()))
+            })
+            .unwrap_err();
+        assert_eq!(
+            error_value(&error)["logs"],
+            json!(["captured before failure"])
+        );
     }
 }

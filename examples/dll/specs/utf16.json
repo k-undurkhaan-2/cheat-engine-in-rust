@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "return_type": "u64",
+  "args": [ { "type": "utf16", "value": "Rust 中文" } ]
+}
