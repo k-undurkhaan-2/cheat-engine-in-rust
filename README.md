@@ -192,6 +192,8 @@ source. See [DLL usage](docs/dll-calls.md) and the [phase 4 design and validatio
 boundary](docs/phase4.md). Release packages include precompiled demonstration DLLs.
 
 The x64 injection prototype is an independent Cargo example with an owned test
-target; it does not add a general injected mode. Its live validation and all
-phase-4 DLL runtime acceptance were deferred by request. Reproduction scripts
-are available for later explicit execution.
+target; it does not add a general injected mode. The Windows GitHub Actions
+workflow runs the DLL acceptance suite for both Lua backends, five controlled
+probe scenarios, and compiler-free release-package calls. Runtime checks run on
+GitHub-hosted Windows runners; local checks remain limited to static analysis,
+unit tests and builds. See [CI checks and evidence](docs/phase4-ci.md).

@@ -7,15 +7,16 @@ prototypes, and a separate `inject_probe` Cargo example. `cpp` still compiles
 source before executing it. No `--mode injected` or target-resident CER host is
 provided. See [DLL usage and the JSON contract](dll-calls.md).
 
-The implementation request explicitly cancelled live-machine validation. No
-phase-4 DLL was loaded or injected and no test target was launched for runtime
-acceptance in this delivery. The x64/x86, two-host baseline described in the
-request is prior evidence, not a new phase-4 result. Runtime tests and scripts
-are supplied for later explicit execution. No Daybreak model, service, finding,
-or output is used.
+The initial implementation cancelled local live-machine validation. The later
+CI follow-up moves DLL/fixture/probe execution to GitHub-hosted Windows runners;
+local checks remain static analysis, unit tests and builds. The x64/x86,
+two-host baseline described in the request is prior evidence, not a new phase-4
+result. See [CI checks and evidence](phase4-ci.md) for the automated runtime
+matrix and the distinction between configured checks and observed runs.
+No Daybreak model, service, finding, or output is used.
 
-The dated [delivery verification record](phase4-validation.md) separates executed
-build/unit/static checks from the deferred runtime acceptance matrix.
+The dated [initial delivery verification record](phase4-validation.md) preserves
+the build/unit/static checks observed before the CI follow-up.
 
 ## Shared execution design
 
@@ -106,8 +107,8 @@ after target exit. The final JSON records whether the target was reaped.
 
 ## Reproduction and evidence
 
-These commands perform runtime operations and were **not executed** in this
-delivery:
+These commands perform runtime operations. GitHub Actions invokes the same
+scripts; they have not been executed on the operator's workstation:
 
 ```powershell
 # C/CER calls in both hosts, both target widths, and both Lua builds:
@@ -136,8 +137,8 @@ It exercises argument/return types, limits, both hosts, V1–V3, x64/x86 targets
 REPL/batch/jobs, isolated crash/timeout, in-process delayed cancellation,
 adjacent dependencies, Unicode/space paths, stream capture and repeated unload.
 CLI children receive a compiler-free PATH and an unavailable compiler-discovery
-root. This test is supplied, not a claim that the no-compiler runtime criterion
-was measured here. Pure unit tests cover strict schema/ranges, PE rejection,
+root. CI explicitly selects the ignored tests and fails if fewer than all four
+tests run. Pure unit tests cover strict schema/ranges, PE rejection,
 targetless jobs, cancellation waiting, protocol serialization/layout and synthetic
 PE export forwarders without loading the sample DLLs.
 
@@ -152,10 +153,10 @@ starting binaries:
 python scripts/verify_package.py --static-only
 ```
 
-The existing full `windows_e2e` and package runtime verifier are intentionally
-outside this delivery's executed checks. The live acceptance criteria remain
-pending until separately authorized. A build or a static PE inspection does not
-prove target execution or cleanup at runtime.
+The full `windows_e2e` and package runtime verifier also run in the hosted
+workflow. Their original local execution remains deferred. Runtime acceptance
+requires successful CI results and retained artifacts; a build or static PE
+inspection alone does not prove target execution or cleanup.
 
 ## Three execution paths and future CER injection
 

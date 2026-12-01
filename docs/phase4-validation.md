@@ -1,8 +1,11 @@
 # Phase 4 delivery verification — 2026-12-01
 
-This record covers the requested implementation and the explicitly reduced
-validation scope. Live DLL/fixture/injection acceptance was cancelled by the
-operator. No Daybreak model, service or output was used.
+This record covers the initial implementation and its explicitly reduced local
+validation scope. Local DLL/fixture/injection acceptance was cancelled by the
+operator. The subsequent [GitHub CI follow-up](phase4-ci.md) runs those checks on
+hosted Windows runners and records its evidence separately; it does not relabel
+the local results below as runtime validation. No Daybreak model, service or
+output was used.
 
 ## Executed checks
 
@@ -78,7 +81,7 @@ machine still needs the compatible x64 VC++ runtime; see
 [runtime prerequisites](dll-calls.md#loading-and-building-examples). Demonstration
 DLLs use a static CRT; the dependent example imports its adjacent `dependency.dll`.
 
-## Deferred runtime acceptance
+## Runtime acceptance deferred at initial delivery
 
 No phase-4 runtime success evidence is claimed for the following:
 

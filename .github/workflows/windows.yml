@@ -1,11 +1,22 @@
 name: Windows
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: windows-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+env:
+  RUST_BACKTRACE: '1'
 jobs:
   verify:
+    name: Build, lint and DLL runtime (${{ matrix.lua }})
     runs-on: windows-latest
+    timeout-minutes: 45
     strategy:
+      fail-fast: false
       matrix:
         lua: [lua53, lua54]
     steps:
@@ -21,6 +32,22 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets --no-default-features --features ce-cli/${{ matrix.lua }},ce-lua/${{ matrix.lua }} -- -D warnings
       - name: Test
         run: cargo test --locked --workspace --no-default-features --features ce-cli/${{ matrix.lua }},ce-lua/${{ matrix.lua }}
+      - name: Build precompiled DLL fixtures
+        shell: pwsh
+        run: ./scripts/build-phase4-dlls.ps1
+      - name: Run phase 4 DLL acceptance
+        timeout-minutes: 10
+        shell: pwsh
+        run: ./scripts/verify-phase4.ps1 -SkipBuild -Backend ${{ matrix.lua }}
+      - name: Preserve DLL runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase4-dll-${{ matrix.lua }}
+          path: |
+            target/phase4/dll-*.log
+            target/phase4/dll-*.json
+          if-no-files-found: warn
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -32,9 +59,61 @@ jobs:
         with:
           name: binaries-${{ matrix.lua }}
           path: target/release/*.exe
-  package:
-    needs: verify
+  phase4-probe-build:
+    name: Build controlled x64 probe
     runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Build probe DLL and owned fixture
+        shell: pwsh
+        run: |
+          ./scripts/build-phase4-dlls.ps1
+          cargo build --locked -p ce-cli --bin cer-test-target
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture build failed' }
+          cargo build --locked -p ce-native --example inject_probe
+          if ($LASTEXITCODE -ne 0) { throw 'Probe build failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase4-probe-binaries
+          path: |
+            target/debug/examples/inject_probe.exe
+            target/debug/cer-test-target.exe
+            target/phase4/dlls/probe.dll
+          if-no-files-found: error
+  phase4-probe:
+    name: Controlled x64 probe (${{ matrix.scenario }})
+    needs: phase4-probe-build
+    runs-on: windows-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [success, load-failure, missing-export, target-exit, timeout]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: phase4-probe-binaries
+          path: target
+      - name: Exercise owned target and verify cleanup
+        timeout-minutes: 2
+        shell: pwsh
+        run: ./scripts/run-injection-prototype.ps1 -SkipBuild -Scenario ${{ matrix.scenario }}
+      - name: Preserve probe evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase4-probe-${{ matrix.scenario }}
+          path: target/phase4/injection-*
+          if-no-files-found: error
+  package:
+    name: Package and compiler-free runtime
+    needs: [verify, phase4-probe]
+    runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -53,8 +132,17 @@ jobs:
         run: |
           ./scripts/build-phase4-dlls.ps1
           ./scripts/package.ps1 -SkipBuild
-          python scripts/verify_package.py --static-only
-          python scripts/verify_package.py
+          python scripts/verify_package.py --static-only | Tee-Object target/phase4/package-static.json
+          if ($LASTEXITCODE -ne 0) { throw 'Static package verification failed' }
+          python scripts/verify_package.py | Tee-Object target/phase4/package-runtime.json
+          if ($LASTEXITCODE -ne 0) { throw 'Package runtime verification failed' }
+      - name: Preserve package evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase4-package-evidence
+          path: target/phase4/package-*.json
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
           name: cer-windows-x64

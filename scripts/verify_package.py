@@ -135,12 +135,19 @@ def main(package):
         no_compiler["ProgramFiles(x86)"] = str(root / "no compiler")
         for key in ("VCINSTALLDIR", "INCLUDE", "LIB"):
             no_compiler.pop(key, None)
+        assert all(shutil.which(name, path=no_compiler["PATH"]) is None
+                   for name in ("cl.exe", "clang.exe", "clang++.exe", "g++.exe"))
+        empty_spec = root / "empty.json"
+        empty_spec.write_text(json.dumps({"version": 1, "return_type": "i32", "args": []}), encoding="utf-8")
         for version in ("5.3", "5.4"):
             for mode in ("isolated", "inproc"):
                 called = run("--lua-version", version, "--json", "dll", "call", dll_dir / "ordinary.dll",
                              "--entry", "add", "--spec", prototype, "--mode", mode, env=no_compiler)
                 result = json.loads(called.stdout)
                 assert result["result"]["invocation"]["return_value"] == {"type": "i32", "value": "42"}
+                adjacent = run("--lua-version", version, "--json", "dll", "call", dll_dir / "dependent.dll",
+                               "--entry", "with_dependency", "--spec", empty_spec, "--mode", mode, env=no_compiler)
+                assert json.loads(adjacent.stdout)["result"]["invocation"]["return_value"] == {"type": "i32", "value": "73"}
         target = subprocess.Popen([str(root / "cer-test-target.exe")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         try:
             info = json.loads(target.stdout.readline())
@@ -156,6 +163,23 @@ def main(package):
                 (root / "fail.lua").write_text("error('expected-package-error')", encoding="utf-8")
                 failed = run("--lua-version", version, "--pid", info["pid"], "--json", "lua", "fail.lua", check=False)
                 assert failed.returncode == 1 and "expected-package-error" in failed.stderr
+            # All CER ABIs use the packaged DLL/host and compiler-free child
+            # environment. Each invocation increments the fixture value once.
+            for version in ("5.3", "5.4"):
+                for mode in ("isolated", "inproc"):
+                    for abi in (1, 2, 3):
+                        library = (dll_dir / f"cer-v{abi}.dll").as_posix()
+                        commands = (f"symbol fixture_value 0x{info['value']:x}\n"
+                                    f'dll run "{library}" --mode {mode}\nquit\n')
+                        called = run("--lua-version", version, "--pid", info["pid"], "--json",
+                                     stdin=commands, env=no_compiler)
+                        records = [json.loads(line) for line in called.stdout.splitlines() if line.strip()]
+                        results = [record["result"]["invocation"] for record in records
+                                   if "invocation" in record.get("result", {})]
+                        assert len(results) == 1 and results[0]["return_code"] == 0, records
+            target.stdin.write("get\n")
+            target.stdin.flush()
+            assert json.loads(target.stdout.readline())["value"] == 123468
             # A separate hidden console confines CTRL_C_EVENT to this fixture's
             # dispatcher/backend processes. It cannot interrupt the caller.
             startup = subprocess.STARTUPINFO()
@@ -181,7 +205,7 @@ def main(package):
         assert wrong.returncode != 0 and "mismatch" in wrong.stderr.lower()
         wrong_version = run("--lua-version", "5.3", "--lua-dispatched", "999:5.3", "--json", "runtime", check=False)
         assert wrong_version.returncode != 0 and "mismatch" in wrong_version.stderr.lower()
-    print(json.dumps({"verified": True, "lua_versions": ["5.3", "5.4"], "spaces": True, "stdio_cwd_exit": True, "ctrl_c": True, "missing_and_mismatched_companions": True, "precompiled_dll_without_compiler": True}))
+    print(json.dumps({"verified": True, "lua_versions": ["5.3", "5.4"], "spaces": True, "stdio_cwd_exit": True, "ctrl_c": True, "missing_and_mismatched_companions": True, "precompiled_dll_without_compiler": True, "cer_abis": [1, 2, 3], "dll_modes": ["isolated", "inproc"], "adjacent_dll_dependency": True}))
 
 
 if __name__ == "__main__":
