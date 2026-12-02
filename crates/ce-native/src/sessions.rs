@@ -432,12 +432,15 @@ impl DllRegistry {
                     && let Backend::Remote(client) = &mut *backend
                     && !client.broken
                 {
+                    let was_pending = client.pending.is_some();
                     let result = client.refresh();
                     let result = result.and_then(|()| match &client.completion {
                         Some(Err(error)) => Err(invalid(error)),
                         _ => Ok(()),
                     });
-                    update(&m, &backend, &result);
+                    if was_pending || result.is_err() {
+                        update(&m, &backend, &result);
+                    }
                 }
                 m.info
                     .lock()

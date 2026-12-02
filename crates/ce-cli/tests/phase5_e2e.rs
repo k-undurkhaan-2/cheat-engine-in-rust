@@ -308,6 +308,8 @@ fn injected_cer_versions_snapshots_errors_logs_and_cooperative_cancel() {
                 .invoke(module.id, DllInvocation::Cer, context, TIMEOUT)
                 .is_err()
         );
+        assert!(registry.list().unwrap()[0].error.is_some());
+        assert!(registry.list().unwrap()[0].error.is_some());
         registry.unload(module.id, TIMEOUT).unwrap();
     }
     let context = NativeContext::from_script(fixture.context());
@@ -602,17 +604,31 @@ fn ct_and_mixed_lua_use_the_same_runtime_and_cleanup_paths() {
 #[ignore = "hosted native runtime acceptance"]
 fn cli_command_file_exit_restores_aa_and_unloads_injected_modules() {
     let mut fixture = Fixture::new(false);
+    let mut replacement = Fixture::new(false);
     let dir = tempfile::tempdir().unwrap();
     let script = dir.path().join("中文 patch.cea");
     std::fs::write(&script, cave(fixture.info["code"].as_u64().unwrap())).unwrap();
+    let empty_table = dir.path().join("empty.ct");
+    CheatTable::default().save(&empty_table).unwrap();
+    let verify_restored = dir.path().join("restored.lua");
+    std::fs::write(
+        &verify_restored,
+        format!("assert(readInteger({}) == 1976)", fixture.info["code"]),
+    )
+    .unwrap();
+    let quote = |path: &Path| format!("'{}'", path.display().to_string().replace('\\', "/"));
+    let enable = format!(
+        "aa enable {}\ndll load {} --mode injected\n",
+        quote(&script),
+        quote(&dll("ordinary"))
+    );
     let commands = dir.path().join("commands.txt");
     std::fs::write(
         &commands,
         format!(
-            "aa check '{}'\naa enable '{}'\naa list\ndll load '{}' --mode injected\ndll list\n",
-            script.display().to_string().replace('\\', "/"),
-            script.display().to_string().replace('\\', "/"),
-            dll("ordinary").display().to_string().replace('\\', "/")
+            "aa check {}\n{enable}table load {}\naa list\ndll list\nlua {}\n{enable}attach {}\naa list\ndll list\nattach {}\nlua {}\n{enable}",
+            quote(&script), quote(&empty_table), quote(&verify_restored),
+            replacement.child.id(), fixture.child.id(), quote(&verify_restored),
         ),
     )
     .unwrap();
@@ -632,6 +648,17 @@ fn cli_command_file_exit_restores_aa_and_unloads_injected_modules() {
         String::from_utf8_lossy(&result.stdout),
         String::from_utf8_lossy(&result.stderr)
     );
+    let rows: Vec<Value> = String::from_utf8(result.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        rows.iter().filter(|row| **row == json!([])).count(),
+        4,
+        "table and target replacement must clear both activation and module registries"
+    );
     assert_eq!(fixture.send("execute")["return"], 7);
+    assert_eq!(replacement.send("execute")["return"], 7);
     fixture.wait_unloaded();
 }
