@@ -271,8 +271,20 @@ impl Client {
             .ok_or_else(|| invalid("module has no pending request"))?;
         let began = Instant::now();
         loop {
+            if matches!(self.owner, Owner::Isolated(_))
+                && let Err(error) = self.context.check()
+            {
+                self.owner.kill();
+                self.pending = None;
+                self.broken = true;
+                self.collect_output()?;
+                return Err(error);
+            }
             self.refresh()?;
             if let Some(result) = self.completion.take() {
+                if matches!(self.owner, Owner::Isolated(_)) {
+                    self.context.check()?;
+                }
                 return result.map_err(ce_core::Error::Script);
             }
             let timed_out = began.elapsed() >= timeout;
