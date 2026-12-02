@@ -14,9 +14,14 @@ try {
     New-Item -ItemType Directory -Path $Output -Force | Out-Null
     Copy-Item -LiteralPath 'target/lua53/release/cer.exe' -Destination (Join-Path $Output 'cer.exe')
     Copy-Item -LiteralPath 'target/lua54/release/cer.exe' -Destination (Join-Path $Output 'cer-lua54.exe')
-    foreach ($name in @('cer-script-host.exe', 'cer-test-target.exe')) {
+    foreach ($name in @('cer-script-host.exe', 'cer-test-target.exe', 'cer_injected_host.dll')) {
         Copy-Item -LiteralPath "target/lua53/release/$name" -Destination (Join-Path $Output $name)
     }
+    $notices=Join-Path $Output 'licenses'
+    New-Item -ItemType Directory -Path $notices -Force | Out-Null
+    Copy-Item -LiteralPath 'vendor/asmtk/LICENSE.md' -Destination (Join-Path $notices 'AsmTK-LICENSE.md')
+    Copy-Item -LiteralPath 'vendor/asmjit/LICENSE.md' -Destination (Join-Path $notices 'AsmJit-LICENSE.md')
+    Copy-Item -LiteralPath 'vendor/README.md' -Destination (Join-Path $notices 'assembler-provenance.md')
     foreach ($name in @('README.md', 'LICENSE')) {
         if (Test-Path -LiteralPath $name) { Copy-Item -LiteralPath $name -Destination $Output }
     }

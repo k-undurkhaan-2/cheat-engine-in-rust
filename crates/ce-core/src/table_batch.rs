@@ -47,7 +47,20 @@ impl ScriptContext {
         // Validate on a clone before changing the freeze state or live table.
         let mut updated = table.clone();
         updated.set(id, field, value)?;
-        if matches!(field, "address" | "type" | "length" | "offsets" | "group") {
+        if self
+            .active_scripts
+            .lock()
+            .map_err(|_| invalid("script state lock"))?
+            .contains(&id)
+        {
+            return Err(invalid(
+                "disable the active script through the session coordinator before editing it",
+            ));
+        }
+        if matches!(
+            field,
+            "address" | "type" | "length" | "offsets" | "group" | "script"
+        ) {
             self.freezes.remove(id);
         }
         *table = updated;

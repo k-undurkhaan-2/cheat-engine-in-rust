@@ -1,0 +1,11 @@
+[package]
+name = "ce-aa"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ce-core.workspace = true
+serde.workspace = true
+
+[build-dependencies]
+cmake = "0.1"

@@ -1,5 +1,6 @@
 use crate::{
-    Error, MemoryAccess, MemoryRegion, ModuleInfo, ProcessInfo, RegionKind, Result, checked_range,
+    Error, MemoryAccess, MemoryRegion, ModuleInfo, PageProtection, ProcessInfo, ProtectionRegion,
+    RegionKind, Result, checked_range, invalid,
 };
 use std::{
     ffi::c_void,
@@ -105,6 +106,146 @@ impl ProcessSession {
 }
 
 impl MemoryAccess for ProcessSession {
+    fn allocate(&self, size: usize, near: Option<u64>, protection: PageProtection) -> Result<u64> {
+        if size == 0 {
+            return Err(invalid("allocation size must be positive"));
+        }
+        let size = size
+            .checked_add(4095)
+            .ok_or_else(|| invalid("allocation size overflow"))?
+            & !4095;
+        let maximum = if self.width == 4 {
+            1_u64 << 32
+        } else {
+            0x0000_8000_0000_0000
+        };
+        if size as u64 >= maximum {
+            return Err(invalid("allocation exceeds target address space"));
+        }
+        if let Some(near) = near {
+            checked_range(self, near, 1)?;
+            let low = near.saturating_sub(0x7fff_0000).max(0x10000);
+            let high = near.saturating_add(0x7fff_0000).min(maximum);
+            let mut cursor = low;
+            let mut candidates = Vec::new();
+            while cursor < high {
+                let mut info: MEMORY_BASIC_INFORMATION = unsafe { zeroed() };
+                if unsafe {
+                    VirtualQueryEx(
+                        self.handle.0,
+                        cursor as *const c_void,
+                        &mut info,
+                        size_of::<MEMORY_BASIC_INFORMATION>(),
+                    )
+                } == 0
+                {
+                    return Err(os_error("VirtualQueryEx allocation", cursor, 0));
+                }
+                let end = (info.BaseAddress as u64).saturating_add(info.RegionSize as u64);
+                if end <= cursor {
+                    return Err(invalid("non-progressing allocation query"));
+                }
+                let start = (cursor.max(info.BaseAddress as u64) + 65535) & !65535;
+                let last = end.min(high).saturating_sub(size as u64) & !65535;
+                if info.State == MEM_FREE && start <= last && start + size as u64 <= end.min(high) {
+                    candidates.push((near & !65535).clamp(start, last));
+                }
+                cursor = end;
+            }
+            candidates.sort_unstable_by_key(|address| address.abs_diff(near));
+            for address in candidates {
+                let result = unsafe {
+                    VirtualAllocEx(
+                        self.handle.0,
+                        address as *const c_void,
+                        size,
+                        MEM_RESERVE | MEM_COMMIT,
+                        protection.0,
+                    )
+                };
+                if !result.is_null() {
+                    return Ok(result as u64);
+                }
+            }
+            return Err(invalid("no free allocation within signed-rel32 reach"));
+        }
+        let result = unsafe {
+            VirtualAllocEx(
+                self.handle.0,
+                std::ptr::null(),
+                size,
+                MEM_RESERVE | MEM_COMMIT,
+                protection.0,
+            )
+        };
+        if result.is_null() {
+            return Err(os_error("VirtualAllocEx", 0, 0));
+        }
+        if result as u64 >= maximum || (result as u64).saturating_add(size as u64) > maximum {
+            unsafe {
+                VirtualFreeEx(self.handle.0, result, 0, MEM_RELEASE);
+            }
+            return Err(invalid("allocation exceeds target address space"));
+        }
+        Ok(result as u64)
+    }
+    fn release(&self, base: u64) -> Result<()> {
+        checked_range(self, base, 1)?;
+        if unsafe { VirtualFreeEx(self.handle.0, base as *mut c_void, 0, MEM_RELEASE) } == 0 {
+            return Err(os_error("VirtualFreeEx", base, 0));
+        }
+        Ok(())
+    }
+    fn protection(&self, address: u64) -> Result<ProtectionRegion> {
+        checked_range(self, address, 1)?;
+        let mut info: MEMORY_BASIC_INFORMATION = unsafe { zeroed() };
+        if unsafe {
+            VirtualQueryEx(
+                self.handle.0,
+                address as *const c_void,
+                &mut info,
+                size_of::<MEMORY_BASIC_INFORMATION>(),
+            )
+        } == 0
+        {
+            return Err(os_error("VirtualQueryEx protection", address, 0));
+        }
+        if info.State != MEM_COMMIT {
+            return Err(invalid("page is not committed"));
+        }
+        Ok(ProtectionRegion {
+            base: info.BaseAddress as u64,
+            size: info.RegionSize as u64,
+            protection: PageProtection(info.Protect),
+        })
+    }
+    fn protect(&self, address: u64, size: usize, protection: PageProtection) -> Result<()> {
+        checked_range(self, address, size)?;
+        if size == 0 {
+            return Err(invalid("empty protection range"));
+        }
+        let mut old = 0;
+        if unsafe {
+            VirtualProtectEx(
+                self.handle.0,
+                address as *const c_void,
+                size,
+                protection.0,
+                &mut old,
+            )
+        } == 0
+        {
+            return Err(os_error("VirtualProtectEx", address, 0));
+        }
+        Ok(())
+    }
+    fn flush_instructions(&self, address: u64, size: usize) -> Result<()> {
+        checked_range(self, address, size)?;
+        if unsafe { FlushInstructionCache(self.handle.0, address as *const c_void, size) } == 0 {
+            return Err(os_error("FlushInstructionCache", address, 0));
+        }
+        Ok(())
+    }
     fn creation_time(&self) -> Result<u64> {
         unsafe {
             let mut creation: FILETIME = std::mem::zeroed();

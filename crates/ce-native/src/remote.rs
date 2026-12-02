@@ -22,7 +22,10 @@ use windows_sys::Win32::{
     },
 };
 
-pub struct Handle(HANDLE);
+pub struct Handle(pub(crate) HANDLE);
+// Kernel handles are process-wide and this wrapper owns a single reference.
+unsafe impl Send for Handle {}
+unsafe impl Sync for Handle {}
 impl Handle {
     fn new(raw: HANDLE) -> Result<Self> {
         if raw.is_null() || raw == INVALID_HANDLE_VALUE {
@@ -54,6 +57,47 @@ pub struct Remote {
     pub threads_completed: usize,
 }
 impl Remote {
+    pub(crate) fn transfer_allocation(&mut self, address: u64) {
+        self.allocations.retain(|a| *a != address);
+    }
+    pub fn alive(&self) -> bool {
+        unsafe { WaitForSingleObject(self.process.0, 0) == WAIT_TIMEOUT }
+    }
+    pub fn begin_thread(&self, entry: u64, argument: u64) -> Result<Handle> {
+        let entry = Some(unsafe {
+            std::mem::transmute::<usize, unsafe extern "system" fn(*mut c_void) -> u32>(
+                entry as usize,
+            )
+        });
+        Handle::new(unsafe {
+            CreateRemoteThread(
+                self.process.0,
+                std::ptr::null(),
+                0,
+                entry,
+                argument as *const c_void,
+                0,
+                std::ptr::null_mut(),
+            )
+        })
+    }
+    pub fn completed(&self, thread: &Handle) -> Result<bool> {
+        match unsafe { WaitForSingleObject(thread.0, 0) } {
+            WAIT_OBJECT_0 => Ok(true),
+            WAIT_TIMEOUT => Ok(false),
+            _ => Err(std::io::Error::last_os_error().into()),
+        }
+    }
+    pub fn exit_code(&self, thread: &Handle) -> Result<u32> {
+        if !self.completed(thread)? {
+            return Err(invalid("remote thread has not exited"));
+        }
+        let mut code = 0;
+        if unsafe { GetExitCodeThread(thread.0, &mut code) } == 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        Ok(code)
+    }
     pub fn open(pid: u32) -> Result<Self> {
         // Separate from ProcessSession: normal scanning permissions are unchanged.
         let access = PROCESS_CREATE_THREAD
@@ -69,7 +113,7 @@ impl Remote {
             return Err(std::io::Error::last_os_error().into());
         }
         if machine != 0 || native != 0x8664 {
-            return Err(invalid("prototype target must be native x64"));
+            return Err(invalid("injected target must be native x64"));
         }
         Ok(Self {
             process,
@@ -229,6 +273,19 @@ impl Remote {
     }
     pub fn resolve(&self, module: &str, export: &str) -> Result<u64> {
         resolve(&self.modules()?, module, export, 0, &|address, length| {
+            self.read(address, length)
+        })
+    }
+    pub fn resolve_at(&self, base: u64, export: &str) -> Result<u64> {
+        let mut modules = self.modules()?;
+        let name = modules
+            .iter()
+            .find(|m| m.base == base)
+            .ok_or_else(|| invalid("target module base not found"))?
+            .name
+            .clone();
+        modules.retain(|m| m.base == base || !m.name.eq_ignore_ascii_case(&name));
+        resolve(&modules, &name, export, 0, &|address, length| {
             self.read(address, length)
         })
     }

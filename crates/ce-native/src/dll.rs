@@ -5,7 +5,7 @@ use std::{
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use crate::{CallResult, CallSpec};
@@ -41,6 +41,7 @@ pub enum DllResult {
 pub enum DllMode {
     Isolated,
     Inproc,
+    Injected,
 }
 impl std::str::FromStr for DllMode {
     type Err = Error;
@@ -48,7 +49,8 @@ impl std::str::FromStr for DllMode {
         match value {
             "isolated" => Ok(Self::Isolated),
             "inproc" => Ok(Self::Inproc),
-            _ => Err(invalid("mode must be inproc or isolated")),
+            "injected" => Ok(Self::Injected),
+            _ => Err(invalid("mode must be inproc, isolated or injected")),
         }
     }
 }
@@ -168,16 +170,43 @@ pub fn invoke_dll(
     }
     let library = load_dll(dll)?;
     context.check()?;
+    invoke_library(&library, invocation, context)
+}
+
+pub(crate) fn invoke_library(
+    library: &libloading::Library,
+    invocation: &DllInvocation,
+    context: NativeContext,
+) -> Result<DllResult> {
+    let result = invoke_library_owned(library, invocation, context.clone())?;
+    // Synchronous calls retain the phase 4 cooperative cancellation behavior.
+    context.check()?;
+    Ok(result)
+}
+
+/// A target-resident worker returns the actual result of an entry that finished,
+/// even if observation timed out while an ordinary C export was running.
+pub(crate) fn invoke_library_owned(
+    library: &libloading::Library,
+    invocation: &DllInvocation,
+    context: NativeContext,
+) -> Result<DllResult> {
+    context.check()?;
+    invocation.validate()?;
     let result = match invocation {
         DllInvocation::Cer => DllResult::Cer {
-            return_code: crate::abi::run_cer(&library, context.script.clone().unwrap())?,
+            return_code: crate::abi::run_cer(
+                library,
+                context
+                    .script
+                    .clone()
+                    .ok_or_else(|| invalid("CER invocation requires a target"))?,
+            )?,
         },
         DllInvocation::Export { entry, spec } => {
-            DllResult::Export(crate::exports::call_export(&library, entry, spec)?)
+            DllResult::Export(crate::exports::call_export(library, entry, spec)?)
         }
     };
-    // This also observes a cancellation requested while an ordinary C function was running.
-    context.check()?;
     Ok(result)
 }
 
@@ -189,29 +218,17 @@ pub fn execute_dll(
     mode: DllMode,
     timeout: Duration,
 ) -> Result<DllReport> {
-    if timeout.is_zero() {
-        return Err(invalid("timeout must be positive"));
-    }
-    invocation.validate()?;
-    let dll = validate_dll(dll)?;
-    let started = Instant::now();
-    let result = match mode {
-        DllMode::Isolated => crate::run_dll_isolated(host, &dll, invocation, context, timeout)?
-            .result
-            .ok_or_else(|| invalid("script host returned no invocation result"))?,
-        DllMode::Inproc => with_timeout(context.cancel.clone(), timeout, || {
-            invoke_dll(&dll, &invocation, context)
-        })?,
-    };
-    Ok(DllReport {
-        dll,
-        mode,
-        execution_seconds: started.elapsed().as_secs_f64(),
-        invocation: result,
-    })
+    execution_registry().execute_once(host, dll, invocation, context, mode, timeout)
 }
 
-fn with_timeout<T>(
+/// Compatibility entry points retain unfinished injected calls here so callers can
+/// list, wait, cancel during shutdown, and unload instead of losing their handles.
+pub fn execution_registry() -> crate::DllRegistry {
+    static REGISTRY: std::sync::OnceLock<crate::DllRegistry> = std::sync::OnceLock::new();
+    REGISTRY.get_or_init(crate::DllRegistry::default).clone()
+}
+
+pub(crate) fn with_timeout<T>(
     cancel: Cancellation,
     timeout: Duration,
     call: impl FnOnce() -> Result<T>,
@@ -233,6 +250,7 @@ fn with_timeout<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
     #[test]
     fn pe_validation_rejects_damage_executables_and_x86_without_loading() {
         let dir = tempfile::tempdir().unwrap();

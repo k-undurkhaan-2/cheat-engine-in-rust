@@ -1,0 +1,501 @@
+use crate::{Diagnostic, assemble, syntax::*};
+use ce_core::*;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{Arc, RwLock},
+};
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Allocation {
+    pub name: String,
+    pub address: u64,
+    pub size: usize,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Write {
+    pub address: u64,
+    pub bytes: Vec<u8>,
+    pub line: usize,
+}
+pub(crate) struct Plan {
+    pub writes: Vec<Write>,
+    pub protections: Vec<(u64, usize)>,
+    pub locals: BTreeMap<String, u64>,
+    pub publish: BTreeMap<String, u64>,
+}
+pub(crate) fn diag(line: usize, error: impl std::fmt::Display) -> Diagnostic {
+    Diagnostic::new(line, error.to_string())
+}
+fn bounded(value: u64, line: usize) -> AaResult<usize> {
+    if value == 0 || value > MAX_BYTES as u64 {
+        return Err(diag(line, "size must be 1..16 MiB"));
+    }
+    Ok(value as usize)
+}
+fn cast_numbers(text: &str, line: usize) -> AaResult<String> {
+    let mut out = String::new();
+    let mut cursor = 0;
+    while cursor < text.len() {
+        let tail = &text[cursor..];
+        let lower = tail.to_ascii_lowercase();
+        if let Some(cast) = ["(int)", "(float)", "(double)"]
+            .into_iter()
+            .find(|v| lower.starts_with(v))
+        {
+            let rest = tail[cast.len()..].trim_start();
+            let mut length = 0;
+            let mut previous = ' ';
+            for c in rest.chars() {
+                if c.is_ascii_digit()
+                    || c == '.'
+                    || c == 'e'
+                    || c == 'E'
+                    || ((c == '-' || c == '+')
+                        && (length == 0 || previous == 'e' || previous == 'E'))
+                {
+                    length += c.len_utf8();
+                    previous = c;
+                } else {
+                    break;
+                }
+            }
+            let literal = format!("{cast}{}", &rest[..length]);
+            out.push_str(&format!("0x{:X}", number(&literal, false, line)?));
+            cursor += tail.len() - rest.len() + length;
+        } else {
+            let c = tail.chars().next().unwrap();
+            out.push(c);
+            cursor += c.len_utf8();
+            if c == '\'' || c == '"' {
+                while cursor < text.len() {
+                    let next = text[cursor..].chars().next().unwrap();
+                    out.push(next);
+                    cursor += next.len_utf8();
+                    if next == c {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+fn eval(
+    text: &str,
+    memory: &dyn MemoryAccess,
+    symbols: &BTreeMap<String, u64>,
+    line: usize,
+) -> AaResult<u64> {
+    if let Some(value) = symbols.get(&text.trim().trim_matches('"').to_ascii_lowercase()) {
+        return Ok(*value);
+    }
+    let text = cast_numbers(text, line)?;
+    if let Ok(value) = number(&text, false, line) {
+        return Ok(value);
+    }
+    let text = text.replace('$', "0x");
+    let shared = Arc::new(RwLock::new(symbols.clone()));
+    AddressExpr::new(text)
+        .resolve(memory, &shared)
+        .map_err(|e| diag(line, e))
+}
+
+fn assembly_text(text: &str, symbols: &BTreeMap<String, u64>, line: usize) -> AaResult<String> {
+    let text = cast_numbers(text, line)?;
+    let mut out = String::new();
+    let mut instruction = true;
+    for token in tokens(&text) {
+        let lower = token.to_ascii_lowercase();
+        if token.trim().is_empty() {
+            out.push_str(token);
+            continue;
+        }
+        if instruction {
+            out.push_str(&lower);
+            if !matches!(
+                lower.as_str(),
+                "lock" | "rep" | "repe" | "repne" | "long" | "short"
+            ) {
+                instruction = false;
+            }
+        } else if let Some(value) = symbols.get(lower.trim_matches('"')) {
+            out.push_str(&format!("0x{value:X}"));
+        } else if lower.starts_with('\'') && lower.ends_with('\'') {
+            let bytes = &token.as_bytes()[1..token.len() - 1];
+            if bytes.len() > 8 {
+                return Err(diag(
+                    line,
+                    "instruction string immediate exceeds eight bytes",
+                ));
+            }
+            let mut packed = [0; 8];
+            packed[..bytes.len()].copy_from_slice(bytes);
+            out.push_str(&format!("0x{:X}", u64::from_le_bytes(packed)));
+        } else if let Ok(value) = number(&lower, false, line) {
+            out.push_str(&format!("0x{value:X}"));
+        } else {
+            out.push_str(&lower);
+        }
+    }
+    let op = out.split_whitespace().next().unwrap_or("");
+    // Stable rel32 encodings avoid layout oscillation and never enlarge a patch to a far jump.
+    if op.starts_with('j') && !matches!(op, "jcxz" | "jecxz" | "jrcxz") && !out.contains(" short ")
+    {
+        out.insert_str(0, "long ");
+    }
+    Ok(out)
+}
+
+fn data_bytes(
+    width: usize,
+    text: &str,
+    memory: &dyn MemoryAccess,
+    symbols: &BTreeMap<String, u64>,
+    line: usize,
+) -> AaResult<Vec<u8>> {
+    let text = cast_numbers(text, line)?;
+    let mut elements = Vec::new();
+    let mut current = String::new();
+    for token in tokens(&text) {
+        if token == "," || token.trim().is_empty() {
+            if !current.is_empty() {
+                elements.push(std::mem::take(&mut current));
+            }
+        } else {
+            current.push_str(token);
+        }
+    }
+    if !current.is_empty() {
+        elements.push(current);
+    }
+    if elements.is_empty() {
+        return Err(diag(line, "empty data directive"));
+    }
+    let mut out = Vec::new();
+    for value in elements {
+        if value.starts_with('\'') || value.starts_with('"') {
+            if width != 1 {
+                return Err(diag(line, "string data is supported by db only"));
+            }
+            out.extend_from_slice(&value.as_bytes()[1..value.len() - 1]);
+        } else {
+            let value = eval(&value, memory, symbols, line)?;
+            // CE data directives keep the low bits, including signed literals.
+            out.extend_from_slice(&value.to_le_bytes()[..width]);
+        }
+    }
+    Ok(out)
+}
+
+pub(crate) fn prepare(
+    memory: &Arc<dyn MemoryAccess>,
+    external: &BTreeMap<String, u64>,
+    source: &str,
+    seed: &BTreeMap<String, u64>,
+    allocations: &mut Vec<Allocation>,
+    disabling: bool,
+    cancel: &Cancellation,
+) -> AaResult<Plan> {
+    let parsed = parse(source)?;
+    let mut symbols = external.clone();
+    symbols.extend(seed.clone());
+    for module in memory.modules().map_err(|e| diag(1, e))? {
+        symbols
+            .entry(module.name.to_ascii_lowercase())
+            .or_insert(module.base);
+    }
+    let mut lines = Vec::new();
+    for line in &parsed.lines {
+        let kind = match &line.kind {
+            Kind::Directive(name, args) => Kind::Directive(
+                name.clone(),
+                args.iter()
+                    .map(|s| expand(s, &parsed.defines, line.number))
+                    .collect::<AaResult<_>>()?,
+            ),
+            Kind::Origin(s) => Kind::Origin(expand(s, &parsed.defines, line.number)?),
+            Kind::Instruction(s) => Kind::Instruction(expand(s, &parsed.defines, line.number)?),
+            Kind::Data(w, s) => Kind::Data(*w, expand(s, &parsed.defines, line.number)?),
+        };
+        lines.push(Line {
+            number: line.number,
+            kind,
+        });
+    }
+    let mut owned = seed.clone();
+    let mut publish_names = BTreeSet::new();
+    // Resolve AOBs and assertions before any allocation or write.
+    for line in &lines {
+        cancel.check().map_err(|e| diag(line.number, e))?;
+        let Kind::Directive(name, args) = &line.kind else {
+            continue;
+        };
+        let n = line.number;
+        if name.starts_with("aobscan") {
+            let key = identifier(&args[0], n)?;
+            if symbols.contains_key(&key) && !seed.contains_key(&key) {
+                return Err(diag(n, format!("duplicate symbol: {key}")));
+            }
+            let mut options = ScanOptions {
+                alignment: Some(1),
+                ..Default::default()
+            };
+            if name == "aobscanmodule" {
+                options.module = Some(args[1].trim_matches('"').to_owned());
+            }
+            if name == "aobscanregion" {
+                options.start = eval(&args[1], &**memory, &symbols, n)?;
+                options.end = eval(&args[2], &**memory, &symbols, n)?;
+            }
+            let mut scan = ScanSession::new(memory.clone(), ValueType::Bytes, options);
+            let stats = scan
+                .first(ScanQuery::exact(args.last().unwrap()), cancel)
+                .map_err(|e| diag(n, e))?;
+            if !stats.complete {
+                return Err(diag(n, "AOB scan was incomplete"));
+            }
+            let result = scan
+                .view()
+                .and_then(|v| v.page(0, 1))
+                .map_err(|e| diag(n, e))?;
+            let address = result
+                .first()
+                .ok_or_else(|| diag(n, "AOB pattern has no matches"))?
+                .address;
+            symbols.insert(key.clone(), address);
+            owned.insert(key, address);
+        } else if name == "assert" {
+            let address = eval(&args[0], &**memory, &symbols, n)?;
+            let pattern = BytePattern::parse(&args[1]).map_err(|e| diag(n, e))?;
+            let mut bytes = vec![0; pattern.bytes.len()];
+            read_exact(&**memory, address, &mut bytes).map_err(|e| diag(n, e))?;
+            if !pattern.matches(&bytes) {
+                return Err(diag(n, format!("assertion failed at 0x{address:X}")));
+            }
+        }
+    }
+    for line in &lines {
+        let Kind::Directive(name, args) = &line.kind else {
+            continue;
+        };
+        let n = line.number;
+        match name.as_str() {
+            "alloc" => {
+                if disabling {
+                    return Err(diag(n, "alloc is not allowed during disable"));
+                }
+                let key = identifier(&args[0], n)?;
+                if symbols.contains_key(&key) {
+                    return Err(diag(n, format!("duplicate symbol: {key}")));
+                }
+                let size = bounded(number(&args[1], true, n)?, n)?;
+                if allocations.iter().map(|a| a.size).sum::<usize>() + size > MAX_BYTES {
+                    return Err(diag(n, "total allocation exceeds 16 MiB"));
+                }
+                let near = args
+                    .get(2)
+                    .map(|s| eval(s, &**memory, &symbols, n))
+                    .transpose()?;
+                let address = memory
+                    .allocate(size, near, PageProtection::EXECUTE_READ_WRITE)
+                    .map_err(|e| diag(n, e))?;
+                allocations.push(Allocation {
+                    name: key.clone(),
+                    address,
+                    size,
+                });
+                checked_range(&**memory, address, size).map_err(|e| diag(n, e))?;
+                if let Some(near) = near
+                    && (address.abs_diff(near) > 0x7fff_0000
+                        || (address + size as u64).abs_diff(near) > 0x7fff_0000)
+                {
+                    return Err(diag(n, "allocation is outside relative jump range"));
+                }
+                symbols.insert(key.clone(), address);
+                owned.insert(key, address);
+            }
+            "dealloc" => {
+                let key = identifier(&args[0], n)?;
+                if !disabling || !allocations.iter().any(|a| a.name == key) {
+                    return Err(diag(
+                        n,
+                        "dealloc requires an allocation owned by this activation",
+                    ));
+                }
+            }
+            "registersymbol" => {
+                let key = identifier(&args[0], n)?;
+                if !publish_names.insert(key) {
+                    return Err(diag(n, "duplicate registersymbol"));
+                }
+            }
+            "unregistersymbol" => {
+                let key = identifier(&args[0], n)?;
+                if !disabling || !seed.contains_key(&key) {
+                    return Err(diag(
+                        n,
+                        "unregistersymbol requires a symbol owned by this activation",
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    for label in &parsed.labels {
+        if symbols.contains_key(label) && !seed.contains_key(label) {
+            return Err(diag(1, format!("duplicate symbol: {label}")));
+        }
+    }
+    let mut copied = BTreeMap::new();
+    for line in &lines {
+        if let Kind::Directive(name, args) = &line.kind
+            && name == "readmem"
+        {
+            let address = eval(&args[0], &**memory, &symbols, line.number)?;
+            let size = bounded(
+                eval(&args[1], &**memory, &symbols, line.number)?,
+                line.number,
+            )?;
+            let mut bytes = vec![0; size];
+            read_exact(&**memory, address, &mut bytes).map_err(|e| diag(line.number, e))?;
+            copied.insert(line.number, bytes);
+        }
+    }
+    let mut previous = Vec::new();
+    let mut final_writes = None;
+    for _ in 0..32 {
+        cancel.check().map_err(|e| diag(1, e))?;
+        let mut writes = Vec::new();
+        let mut cursor = None;
+        let mut allocation_end = None;
+        let mut placed = BTreeSet::new();
+        let mut next_symbols = symbols.clone();
+        for line in &lines {
+            let n = line.number;
+            if let Kind::Origin(text) = &line.kind {
+                let key = text.to_ascii_lowercase();
+                if parsed.labels.contains(&key) {
+                    if !placed.insert(key.clone()) {
+                        return Err(diag(n, "label is placed twice"));
+                    }
+                    next_symbols.insert(
+                        key,
+                        cursor.ok_or_else(|| diag(n, "label appears before an origin"))?,
+                    );
+                } else {
+                    let origin = eval(text, &**memory, &next_symbols, n)?;
+                    allocation_end = allocations
+                        .iter()
+                        .find(|a| origin >= a.address && origin < a.address + a.size as u64)
+                        .map(|a| a.address + a.size as u64);
+                    cursor = Some(origin);
+                }
+                continue;
+            }
+            let emits = matches!(&line.kind, Kind::Instruction(_) | Kind::Data(_, _))
+                || matches!(&line.kind, Kind::Directive(name, _) if name == "nops" || name == "readmem");
+            if !emits {
+                continue;
+            }
+            let address =
+                cursor.ok_or_else(|| diag(n, "instruction or data appears before an address"))?;
+            let mut lookup = next_symbols.clone();
+            for label in &parsed.labels {
+                lookup.entry(label.clone()).or_insert(address);
+            }
+            let bytes = match &line.kind {
+                Kind::Data(w, s) => data_bytes(*w, s, &**memory, &lookup, n)?,
+                Kind::Instruction(s) => assemble(
+                    (memory.pointer_width() * 8) as u32,
+                    address,
+                    &assembly_text(s, &lookup, n)?,
+                    &lookup,
+                )
+                .map_err(|e| Diagnostic { line: n, ..e })?,
+                Kind::Directive(name, args) if name == "nops" => {
+                    vec![0x90; bounded(eval(&args[0], &**memory, &lookup, n)?, n)?]
+                }
+                Kind::Directive(_, _) => copied[&n].clone(),
+                _ => unreachable!(),
+            };
+            checked_range(&**memory, address, bytes.len()).map_err(|e| diag(n, e))?;
+            if allocation_end.is_some_and(|end| address.saturating_add(bytes.len() as u64) > end) {
+                return Err(diag(n, "code exceeds its allocation"));
+            }
+            cursor = Some(
+                address
+                    .checked_add(bytes.len() as u64)
+                    .ok_or_else(|| diag(n, "address overflow"))?,
+            );
+            writes.push(Write {
+                address,
+                bytes,
+                line: n,
+            });
+        }
+        if placed != parsed.labels {
+            return Err(diag(1, "a declared label was never placed"));
+        }
+        if writes.iter().map(|w| w.bytes.len()).sum::<usize>() > MAX_BYTES {
+            return Err(diag(1, "assembled bytes exceed 16 MiB"));
+        }
+        if writes == previous && symbols == next_symbols {
+            final_writes = Some(writes);
+            break;
+        }
+        previous = writes;
+        symbols = next_symbols;
+    }
+    let mut writes = final_writes.ok_or_else(|| diag(1, "assembly layout did not converge"))?;
+    writes.sort_by_key(|w| w.address);
+    for pair in writes.windows(2) {
+        if pair[0].address + pair[0].bytes.len() as u64 > pair[1].address {
+            return Err(diag(pair[1].line, "overlapping writes within script"));
+        }
+    }
+    for write in &writes {
+        for allocation in allocations.iter() {
+            if write.address >= allocation.address
+                && write.address < allocation.address + allocation.size as u64
+                && write.address + write.bytes.len() as u64
+                    > allocation.address + allocation.size as u64
+            {
+                return Err(diag(write.line, "code exceeds its allocation"));
+            }
+        }
+    }
+    let mut protections = Vec::new();
+    for line in &lines {
+        if let Kind::Directive(name, args) = &line.kind
+            && name == "fullaccess"
+        {
+            protections.push((
+                eval(&args[0], &**memory, &symbols, line.number)?,
+                bounded(
+                    eval(&args[1], &**memory, &symbols, line.number)?,
+                    line.number,
+                )?,
+            ));
+        }
+    }
+    for label in parsed.labels {
+        owned.insert(label.clone(), symbols[&label]);
+    }
+    let mut publish = BTreeMap::new();
+    for name in publish_names {
+        let address = symbols
+            .get(&name)
+            .ok_or_else(|| diag(1, format!("unresolved registered symbol: {name}")))?;
+        if external.contains_key(&name) && !seed.contains_key(&name) {
+            return Err(diag(1, format!("symbol already registered: {name}")));
+        }
+        owned.insert(name.clone(), *address);
+        publish.insert(name, *address);
+    }
+    Ok(Plan {
+        writes,
+        protections,
+        locals: owned,
+        publish,
+    })
+}

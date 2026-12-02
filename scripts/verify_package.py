@@ -17,6 +17,9 @@ def verify_static(package):
     """Inspect package contents and PE imports without launching any executable."""
     root = Path(package).resolve()
     required = ["cer.exe", "cer-lua54.exe", "cer-script-host.exe", "cer-test-target.exe",
+                "cer_injected_host.dll", "docs/phase5.md", "docs/aa-compatibility.md",
+                "licenses/AsmTK-LICENSE.md", "licenses/AsmJit-LICENSE.md", "licenses/assembler-provenance.md",
+                "examples/aa/code-cave.cea", "examples/aa/mixed.ct", "examples/aa/mixed.lua",
                 "sdk/cer.hpp", "docs/phase4.md", "docs/dll-calls.md",
                 "examples/dll/specs/add.json", "examples/dll/specs/buffers.json"]
     required += [f"examples/dll/bin/{name}.dll" for name in
@@ -75,7 +78,7 @@ def verify_static(package):
                     offset = file_offset(struct.unpack_from("<I", data, names+i*4)[0])
                     end = data.index(b"\0", offset, min(len(data), offset+512))
                     exports.append(data[offset:end].decode("ascii"))
-                expected = {"ordinary": {"add", "answer", "mixed", "buffers", "utf8_length", "utf16_length"},
+                expected = {"cer_injected_host": {"cer_injected_start"}, "ordinary": {"add", "answer", "mixed", "buffers", "utf8_length", "utf16_length"},
                             "dependency": {"adjacent_value"}, "dependent": {"with_dependency"}}
                 required_exports = expected.get(Path(name).stem, {"ce_script_abi_version", "ce_script_main"})
                 assert required_exports <= set(exports), f"missing C exports in {name}"
@@ -115,7 +118,7 @@ def main(package):
     package = Path(package).resolve()
     with tempfile.TemporaryDirectory(prefix="cer package with spaces ") as temporary:
         root = Path(temporary)
-        for name in ("cer.exe", "cer-lua54.exe", "cer-test-target.exe", "cer-script-host.exe"):
+        for name in ("cer.exe", "cer-lua54.exe", "cer-test-target.exe", "cer-script-host.exe", "cer_injected_host.dll"):
             shutil.copy2(package / name, root / name)
         exe = root / "cer.exe"
 
@@ -148,7 +151,7 @@ def main(package):
                 adjacent = run("--lua-version", version, "--json", "dll", "call", dll_dir / "dependent.dll",
                                "--entry", "with_dependency", "--spec", empty_spec, "--mode", mode, env=no_compiler)
                 assert json.loads(adjacent.stdout)["result"]["invocation"]["return_value"] == {"type": "i32", "value": "73"}
-        target = subprocess.Popen([str(root / "cer-test-target.exe")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        target = subprocess.Popen([str(root / "cer-test-target.exe"), "--aa-fixture"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         try:
             info = json.loads(target.stdout.readline())
             for version in ("5.3", "5.4"):
@@ -166,7 +169,7 @@ def main(package):
             # All CER ABIs use the packaged DLL/host and compiler-free child
             # environment. Each invocation increments the fixture value once.
             for version in ("5.3", "5.4"):
-                for mode in ("isolated", "inproc"):
+                for mode in ("isolated", "inproc", "injected"):
                     for abi in (1, 2, 3):
                         library = (dll_dir / f"cer-v{abi}.dll").as_posix()
                         commands = (f"symbol fixture_value 0x{info['value']:x}\n"
@@ -179,7 +182,27 @@ def main(package):
                         assert len(results) == 1 and results[0]["return_code"] == 0, records
             target.stdin.write("get\n")
             target.stdin.flush()
-            assert json.loads(target.stdout.readline())["value"] == 123468
+            assert json.loads(target.stdout.readline())["value"] == 123474
+            # Both packaged Lua runtimes assemble, execute the fixture's patched code,
+            # restore it, and clean up without discovering a compiler or external assembler.
+            aa_script = root / "中文 patch.cea"
+            aa_script.write_text(f"[ENABLE]\n{info['code']:X}:\nmov eax,#42\n[DISABLE]\n{info['code']:X}:\ndb B8 07 00 00 00\n", encoding="utf-8")
+            for version in ("5.3", "5.4"):
+                child = subprocess.Popen([str(exe), "--lua-version", version, "--pid", str(info['pid']), "--json"], cwd=root, env=no_compiler, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+                try:
+                    child.stdin.write(f'aa enable "{aa_script.as_posix()}"\n'); child.stdin.flush()
+                    enabled = json.loads(child.stdout.readline())
+                    assert "activation" in enabled, enabled
+                    target.stdin.write("execute\n"); target.stdin.flush()
+                    assert json.loads(target.stdout.readline())["return"] == 42
+                    child.stdin.write("quit\n"); child.stdin.flush()
+                    out, err = child.communicate(timeout=20)
+                    assert child.returncode == 0, (out, err)
+                    target.stdin.write("execute\n"); target.stdin.flush()
+                    assert json.loads(target.stdout.readline())["return"] == 7
+                finally:
+                    if child.poll() is None: child.kill()
+                    child.wait()
             # A separate hidden console confines CTRL_C_EVENT to this fixture's
             # dispatcher/backend processes. It cannot interrupt the caller.
             startup = subprocess.STARTUPINFO()
@@ -205,7 +228,7 @@ def main(package):
         assert wrong.returncode != 0 and "mismatch" in wrong.stderr.lower()
         wrong_version = run("--lua-version", "5.3", "--lua-dispatched", "999:5.3", "--json", "runtime", check=False)
         assert wrong_version.returncode != 0 and "mismatch" in wrong_version.stderr.lower()
-    print(json.dumps({"verified": True, "lua_versions": ["5.3", "5.4"], "spaces": True, "stdio_cwd_exit": True, "ctrl_c": True, "missing_and_mismatched_companions": True, "precompiled_dll_without_compiler": True, "cer_abis": [1, 2, 3], "dll_modes": ["isolated", "inproc"], "adjacent_dll_dependency": True}))
+    print(json.dumps({"verified": True, "source_revision": os.environ.get("GITHUB_SHA"), "run_id": os.environ.get("GITHUB_RUN_ID"), "lua_versions": ["5.3", "5.4"], "spaces": True, "stdio_cwd_exit": True, "ctrl_c": True, "missing_and_mismatched_companions": True, "precompiled_dll_without_compiler": True, "aa_without_compiler": True, "cer_abis": [1, 2, 3], "dll_modes": ["isolated", "inproc", "injected"], "adjacent_dll_dependency": True}))
 
 
 if __name__ == "__main__":

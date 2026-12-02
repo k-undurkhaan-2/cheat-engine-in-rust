@@ -206,6 +206,10 @@ impl CheatTable {
         match field {
             "description" => put(entry, "Description", format!("\"{value}\"")),
             "address" => put(entry, "Address", value),
+            "script" => {
+                put(entry, "VariableType", "Auto Assembler Script");
+                put(entry, "AssemblerScript", value);
+            }
             "type" => put_type(entry, value.parse()?),
             "length" => {
                 let length = value
@@ -238,7 +242,7 @@ impl CheatTable {
             ),
             _ => {
                 return Err(invalid(
-                    "editable fields: description, address, type, length, offsets, group",
+                    "editable fields: description, address, type, length, offsets, group, script",
                 ));
             }
         }
@@ -446,11 +450,8 @@ fn collect(entries: &Element, parent: Option<u32>, output: &mut Vec<MemoryRecord
         if !group && ty.is_none() && script.is_none() {
             unsupported = Some(format!("unsupported variable type: {name}"));
         }
-        if let Some(script) = &script
-            && let Err(e) = lua_sections(script)
-        {
-            unsupported = Some(e.to_string());
-        }
+        // Import preserves script structure. Lua and AA validation belongs to activation;
+        // parsing a CT must never execute mixed-script blocks.
         let mut offsets = Vec::new();
         if let Some(nodes) = entry.get_child("Offsets") {
             for node in &nodes.children {

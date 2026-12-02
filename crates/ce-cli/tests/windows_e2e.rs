@@ -608,12 +608,10 @@ fn lua_state_table_timer_and_cancellation() {
     assert_eq!(value(&context), 101);
     lua.execute("assert(shared_value == 101)", "persistent state")
         .unwrap();
-    assert!(
-        lua.execute("autoAssemble('x')", "unsupported")
-            .unwrap_err()
-            .to_string()
-            .contains("unsupported Lua API")
-    );
+    lua.execute(
+        "local ok, diagnostic=autoAssemble('x'); assert(not ok and type(diagnostic)=='string'); assert(readInteger('fixture_value')==101)",
+        "invalid assembly preserves target memory",
+    ).unwrap();
     let cancel = context.cancel.clone();
     let timer = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(20));

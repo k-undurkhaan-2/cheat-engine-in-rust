@@ -1067,7 +1067,7 @@ fn pointer_order_and_shared_freeze_scheduler() {
     assert!(freezes.statuses().is_empty());
 }
 #[test]
-fn ct_preserves_unknown_nodes_and_rejects_assembly() {
+fn ct_preserves_unknown_nodes_and_imports_assembly_without_execution() {
     let xml = r#"<CheatTable CheatEngineTableVersion="45"><Custom><Keep attr="yes">payload</Keep></Custom><LuaScript>answer=42</LuaScript><CheatEntries><CheatEntry><ID>1</ID><Description>"Group"</Description><GroupHeader>1</GroupHeader><CheatEntries><CheatEntry><ID>2</ID><Description>"Pointer"</Description><VariableType>4 Bytes</VariableType><Address>fixture.exe</Address><Offsets><Offset>20</Offset><Offset>10</Offset></Offsets><Unknown>stay</Unknown></CheatEntry><CheatEntry><ID>3</ID><VariableType>Auto Assembler Script</VariableType><AssemblerScript>[ENABLE]
 alloc(foo,64)
 [DISABLE]
@@ -1075,7 +1075,15 @@ dealloc(foo)</AssemblerScript></CheatEntry></CheatEntries></CheatEntry></CheatEn
     let mut table = CheatTable::parse(xml).unwrap();
     assert_eq!(table.record(2).unwrap().parent, Some(1));
     assert_eq!(table.record(2).unwrap().address.offsets, vec![0x20, 0x10]);
-    assert!(table.record(3).unwrap().unsupported.is_some());
+    assert!(table.record(3).unwrap().unsupported.is_none());
+    assert!(
+        table
+            .record(3)
+            .unwrap()
+            .script
+            .unwrap()
+            .contains("alloc(foo,64)")
+    );
     table.set(2, "description", "Edited").unwrap();
     let output = table.to_xml().unwrap();
     assert!(output.contains("<Unknown>stay</Unknown>"));

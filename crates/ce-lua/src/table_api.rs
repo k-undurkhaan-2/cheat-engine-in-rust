@@ -105,9 +105,16 @@ pub(crate) fn register(lua: &Lua, context: ScriptContext) -> mlua::Result<()> {
     let ctx = context.clone();
     table.set(
         "set",
-        lua.create_function(move |_, (id, field, value): (u32, String, Value)| {
-            ctx.set_record_field(id, &field, &value_text(value)?)
-                .map_err(lua_error)
+        lua.create_function(move |lua, (id, field, value): (u32, String, Value)| {
+            let value = value_text(value)?;
+            ctx.table
+                .lock()
+                .map_err(lua_error)?
+                .clone()
+                .set(id, &field, &value)
+                .map_err(lua_error)?;
+            aa::before_edit(lua, &ctx, id, false).map_err(lua_error)?;
+            ctx.set_record_field(id, &field, &value).map_err(lua_error)
         })?,
     )?;
     let ctx = context.clone();
@@ -131,7 +138,10 @@ pub(crate) fn register(lua: &Lua, context: ScriptContext) -> mlua::Result<()> {
     let ctx = context.clone();
     table.set(
         "remove",
-        lua.create_function(move |_, id: u32| ctx.remove_record(id).map_err(lua_error))?,
+        lua.create_function(move |lua, id: u32| {
+            aa::before_edit(lua, &ctx, id, true).map_err(lua_error)?;
+            ctx.remove_record(id).map_err(lua_error)
+        })?,
     )?;
     let ctx = context.clone();
     table.set(

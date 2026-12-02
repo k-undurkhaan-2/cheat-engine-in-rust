@@ -1,3 +1,6 @@
+mod aa;
+#[cfg(test)]
+mod aa_tests;
 mod objects;
 mod pointers;
 mod scans;
@@ -66,6 +69,7 @@ impl LuaRuntime {
         scans::register(lua, self.context.clone(), self.scans.clone())?;
         pointers::register(lua, self.context.clone())?;
         table_api::register(lua, self.context.clone())?;
+        aa::register(lua, self.context.clone())?;
         let cer: mlua::Table = lua.globals().get("cer")?;
         cer.set(
             "runtime",
@@ -475,7 +479,6 @@ impl LuaRuntime {
         }
         globals.set("syntaxcheck", false)?;
         for name in [
-            "autoAssemble",
             "createForm",
             "createThread",
             "debugProcess",
