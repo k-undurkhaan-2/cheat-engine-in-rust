@@ -279,14 +279,14 @@ impl Engine {
                 }
             }
             for &(a, n) in &plan.protections {
-                if other.info.patches.iter().any(|p| {
-                    overlaps(
-                        a & !4095,
-                        n + (a & 4095) as usize,
-                        p.address,
-                        p.before.len(),
-                    )
-                }) {
+                // fullaccess changes complete pages, including its partial final page.
+                let size = (n + (a & 4095) as usize).div_ceil(4096) * 4096;
+                if other
+                    .info
+                    .patches
+                    .iter()
+                    .any(|p| overlaps(a & !4095, size, p.address, p.before.len()))
+                {
                     return Err(diag(1, "fullaccess overlaps another activation"));
                 }
             }

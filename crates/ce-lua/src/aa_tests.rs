@@ -137,6 +137,42 @@ fn editing_and_deleting_scripts_runs_saved_disable() {
     assert_eq!(memory.bytes.lock().unwrap()[0], 0x90);
 }
 #[test]
+fn converting_frozen_records_to_scripts_stops_numeric_freezes() {
+    for via_lua_property in [false, true] {
+        let (mut r, memory) = runtime();
+        let id = r
+            .context
+            .table
+            .lock()
+            .unwrap()
+            .add("value", ValueType::U8, "10000", None)
+            .unwrap();
+        assert_eq!(id, 1);
+        r.execute(
+            "record=getAddressList().getMemoryRecordByID(1); record.Active=true; assert(record.Active)",
+            "freeze numeric record",
+        )
+        .unwrap();
+        assert!(r.context.freezes.active(id));
+        if via_lua_property {
+            r.execute("record.Script='10000:\\ndb 01'", "convert through Lua")
+                .unwrap();
+        } else {
+            r.set_record_field(id, "script", "10000:\ndb 01").unwrap();
+        }
+        assert!(r.context.freezes.statuses().is_empty());
+        assert!(r.aa_list().unwrap().is_empty());
+        r.execute(
+            "assert(not record.Active); record.Active=false; record.Active=true; assert(record.Active and readByte(0x10000)==1); record.Active=false; assert(not record.Active and readByte(0x10000)==0x90)",
+            "activate converted script",
+        )
+        .unwrap();
+        assert_eq!(memory.bytes.lock().unwrap()[0], 0x90);
+        assert!(r.context.freezes.statuses().is_empty());
+        assert!(r.aa_list().unwrap().is_empty());
+    }
+}
+#[test]
 fn cleanup_uses_independent_token_and_reverse_activation_order() {
     let (mut r, memory) = runtime();
     for (address, name) in [(0x10000, "a"), (0x10001, "b")] {

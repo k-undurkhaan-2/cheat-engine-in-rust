@@ -57,7 +57,10 @@ impl ScriptContext {
                 "disable the active script through the session coordinator before editing it",
             ));
         }
-        if matches!(field, "address" | "type" | "length" | "offsets" | "group") {
+        if matches!(
+            field,
+            "address" | "type" | "length" | "offsets" | "group" | "script"
+        ) {
             self.freezes.remove(id);
         }
         *table = updated;

@@ -16,6 +16,7 @@ struct State {
     partial: bool,
     release_fail: bool,
     writes: usize,
+    protects: usize,
     flushes: usize,
     flush_fail: bool,
     incomplete: bool,
@@ -164,11 +165,9 @@ impl MemoryAccess for Memory {
         })
     }
     fn protect(&self, address: u64, _: usize, protection: PageProtection) -> ce_core::Result<()> {
-        self.state
-            .lock()
-            .unwrap()
-            .protection
-            .insert(address, protection);
+        let mut state = self.state.lock().unwrap();
+        state.protects += 1;
+        state.protection.insert(address, protection);
         Ok(())
     }
     fn flush_instructions(&self, _: u64, _: usize) -> ce_core::Result<()> {
@@ -328,6 +327,70 @@ fn overlapping_scripts_and_foreign_handles_are_rejected() {
     );
     assert!(b.disable(id, None, &Cancellation::default()).is_err());
     a.disable(id, None, &Cancellation::default()).unwrap();
+}
+#[test]
+fn fullaccess_conflicts_cover_complete_pages() {
+    for width in [4, 8] {
+        for (script, address) in [
+            ("fullaccess(10000,1)", 0x10010),
+            ("fullaccess(10001,1)", 0x10010),
+            ("fullaccess(10FFF,2)", 0x11010),
+        ] {
+            let memory = Memory::new(width);
+            let mut engine = engine(&memory);
+            let id = enable(&mut engine, &format!("{address:X}:\ndb 01"));
+            let (writes, protects) = {
+                let state = memory.state.lock().unwrap();
+                (state.writes, state.protects)
+            };
+            let error = engine
+                .enable(script, script, &Cancellation::default())
+                .unwrap_err();
+            assert!(error.to_string().contains("fullaccess overlaps"), "{error}");
+            {
+                let state = memory.state.lock().unwrap();
+                assert_eq!(state.writes, writes);
+                assert_eq!(state.protects, protects);
+            }
+            assert_eq!(engine.list().len(), 1);
+            assert_eq!(engine.list()[0].state, ActivationState::Enabled);
+            assert_eq!(memory.bytes(address, 1), [1]);
+            engine.disable(id, None, &Cancellation::default()).unwrap();
+            assert!(engine.list().is_empty());
+            assert_eq!(memory.bytes(address, 1), [0x90]);
+            assert_eq!(
+                memory.protection(address).unwrap().protection,
+                PageProtection(0x20)
+            );
+        }
+    }
+}
+#[test]
+fn fullaccess_aligned_end_does_not_claim_the_next_page() {
+    for width in [4, 8] {
+        for script in ["fullaccess(10000,1000)", "fullaccess(10FFF,1)"] {
+            let memory = Memory::new(width);
+            let mut engine = engine(&memory);
+            let patch = enable(&mut engine, "11010:\ndb 01");
+            let protection = enable(&mut engine, script);
+            assert_eq!(
+                memory.protection(0x10000).unwrap().protection,
+                PageProtection::EXECUTE_READ_WRITE
+            );
+            assert_eq!(
+                memory.protection(0x11000).unwrap().protection,
+                PageProtection(0x20)
+            );
+            engine
+                .disable(patch, None, &Cancellation::default())
+                .unwrap();
+            engine
+                .disable(protection, None, &Cancellation::default())
+                .unwrap();
+            assert_eq!(memory.bytes(0x11010, 1), [0x90]);
+            assert!(engine.list().is_empty());
+        }
+    }
 }
 #[test]
 fn target_exit_discards_only_local_state() {
