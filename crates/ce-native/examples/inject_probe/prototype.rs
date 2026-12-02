@@ -1,5 +1,5 @@
-mod remote;
 use ce_core::{Result, invalid};
+use ce_native::remote;
 use remote::Remote;
 use serde_json::{Value, json};
 use std::{

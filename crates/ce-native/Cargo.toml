@@ -14,4 +14,6 @@ libloading = "0.9"
 [target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
 # Keep the bundled static build; do not enable libffi's `system` feature.
 libffi = "=5.3.0"
+
+[target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

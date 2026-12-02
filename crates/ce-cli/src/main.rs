@@ -1,3 +1,4 @@
+mod aa;
 mod benchmark;
 mod dll;
 mod lua_backend;
@@ -37,6 +38,10 @@ struct Args {
 }
 #[derive(Subcommand)]
 enum Action {
+    Aa {
+        #[command(subcommand)]
+        action: aa::Action,
+    },
     Pointer {
         #[command(subcommand)]
         action: pointers::Action,
@@ -259,6 +264,8 @@ struct Job {
     snapshot_progress: Option<Arc<SnapshotProgress>>,
 }
 struct Session {
+    persistent: bool,
+    dlls: ce_native::DllRegistry,
     context: Option<ScriptContext>,
     lua: Option<Arc<Mutex<LuaRuntime>>>,
     scan: Option<ScanSession>,
@@ -290,6 +297,10 @@ impl Session {
     }
     fn detach(&mut self) -> Result<()> {
         let stopped = self.stop();
+        if let Some(lua) = &self.lua {
+            lua.lock().map_err(|_| invalid("Lua lock"))?.cleanup()?;
+        }
+        self.dlls.shutdown()?;
         if let Some(context) = self.context.take() {
             context.freezes.shutdown();
         }
@@ -558,6 +569,7 @@ impl Session {
                 background,
             ),
             Action::Dll { action } => dll::execute(self, action),
+            Action::Aa { action } => aa::execute(self, action),
             Action::Cpp {
                 file,
                 mode,
@@ -570,10 +582,12 @@ impl Session {
                 if timeout_ms == 0 {
                     return Err(invalid("timeout must be positive"));
                 }
+                let registry = self.dlls.clone();
                 self.start_job(background,move|context|{
                     let compiled = ce_native::compile(&file, profile, &cache)?;
                     let host = std::env::current_exe()?.with_file_name("cer-script-host.exe");
-                    let report = ce_native::execute_dll(&host, &compiled.dll, ce_native::DllInvocation::Cer, ce_native::NativeContext::from_script(context), mode, Duration::from_millis(timeout_ms))?;
+                    let native=ce_native::NativeContext::from_script(context);
+                    let report = registry.execute_once(&host,&compiled.dll,ce_native::DllInvocation::Cer,native,mode,Duration::from_millis(timeout_ms))?;
                     Ok(json!({"compilation":compiled,"mode":mode,"execution_seconds":report.execution_seconds}))
                 })
             }
@@ -620,6 +634,10 @@ impl Session {
             TableAction::Load { file } => {
                 self.stop()?;
                 let table = CheatTable::load(file)?;
+                if let Some(lua) = &self.lua {
+                    lua.lock().map_err(|_| invalid("Lua lock"))?.cleanup()?;
+                }
+                self.dlls.shutdown()?;
                 for status in context.freezes.statuses() {
                     context.freezes.remove(status.id);
                 }
@@ -658,7 +676,12 @@ impl Session {
                 json!({"id":context.table.lock().map_err(|_|invalid("table lock"))?.add(&description,ty,&address,parent)?}),
             ),
             TableAction::Set { id, field, value } => {
-                context.set_record_field(id, &field, &value)?;
+                self.lua
+                    .as_ref()
+                    .ok_or_else(|| invalid("attach first"))?
+                    .lock()
+                    .map_err(|_| invalid("Lua lock"))?
+                    .set_record_field(id, &field, &value)?;
                 Ok(json!({"updated":id}))
             }
             TableAction::Move {
@@ -720,7 +743,12 @@ impl Session {
                 })
             }
             TableAction::Remove { id } => {
-                context.remove_record(id)?;
+                self.lua
+                    .as_ref()
+                    .ok_or_else(|| invalid("attach first"))?
+                    .lock()
+                    .map_err(|_| invalid("Lua lock"))?
+                    .remove_record(id)?;
                 Ok(json!({"removed":id}))
             }
             TableAction::Read { id } => {
@@ -817,6 +845,8 @@ fn run() -> Result<()> {
     })
     .map_err(|e| invalid(e.to_string()))?;
     let mut session = Session {
+        persistent: args.command.is_none(),
+        dlls: ce_native::DllRegistry::default(),
         context: None,
         lua: None,
         scan: None,
@@ -824,6 +854,39 @@ fn run() -> Result<()> {
         interrupt,
         interactive: false,
     };
+    let json_output = args.json;
+    let result = drive(&mut session, args);
+    if let Err(error) = session.detach() {
+        emit(
+            &json!({"cleanup_failed":error.to_string(),"session_retained":true,"dlls":session.dlls.list()?,
+            "aa":session.lua.as_ref().map(|lua|lua.lock().map_err(|_|invalid("Lua lock"))?.aa_list()).transpose()?}),
+            json_output,
+        );
+        // Keep ownership and a usable command session after cleanup failure, including
+        // EOF in a command file. A live injected call is never freed by process exit.
+        session.interactive = true;
+        session.persistent = true;
+        let stdin = std::io::stdin();
+        let mut input = stdin.lock();
+        loop {
+            let mut line = String::new();
+            if input.read_line(&mut line)? == 0 {
+                std::thread::sleep(Duration::from_millis(500));
+                if session.detach().is_ok() {
+                    break;
+                }
+                continue;
+            }
+            match execute_line(&mut session, &line, json_output) {
+                Ok(true) => break,
+                Ok(false) => (),
+                Err(error) => emit(&error_value(&error), json_output),
+            }
+        }
+    }
+    result
+}
+fn drive(session: &mut Session, args: Args) -> Result<()> {
     if let Some(pid) = args.pid {
         session.attach(pid)?;
     }
@@ -842,7 +905,7 @@ fn run() -> Result<()> {
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            let quit = execute_line(&mut session, line, args.json).map_err(|e| {
+            let quit = execute_line(session, line, args.json).map_err(|e| {
                 let message = invalid(format!("batch line {}: {e}", index + 1));
                 if let Error::ScriptOutput { logs, .. } = e {
                     Error::ScriptOutput {
@@ -874,7 +937,7 @@ fn run() -> Result<()> {
         if line.trim().is_empty() {
             continue;
         }
-        let result = execute_line(&mut session, &line, args.json);
+        let result = execute_line(session, &line, args.json);
         match result {
             Ok(quit) => {
                 if quit {
@@ -991,14 +1054,14 @@ mod dll_tests {
                 }
             }
         ));
-        assert!(
-            Args::try_parse_from(["cer", "dll", "run", "x.dll", "--mode", "injected"]).is_err()
-        );
+        assert!(Args::try_parse_from(["cer", "dll", "run", "x.dll", "--mode", "injected"]).is_ok());
         assert!(Args::try_parse_from(["cer", "dll", "call", "x.dll", "--entry", "f"]).is_err());
     }
     #[test]
     fn targetless_job_uses_its_own_cancel_logs_and_wait() {
         let mut session = Session {
+            persistent: true,
+            dlls: ce_native::DllRegistry::default(),
             context: None,
             lua: None,
             scan: None,

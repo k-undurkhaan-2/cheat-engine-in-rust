@@ -26,6 +26,11 @@ jobs:
         run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy --target i686-pc-windows-msvc
       - name: Check formatting
         run: cargo fmt --all -- --check
+      - name: Verify native assembler build tool
+        shell: pwsh
+        run: |
+          $version = (& cmake --version | Select-Object -First 1) -replace '^cmake version ', ''
+          if ([version]$version -lt [version]'3.31') { throw 'CMake 3.31 or newer is required' }
       - name: Build x86 fixture
         run: cargo build --locked -p ce-cli --bin cer-test-target --target i686-pc-windows-msvc
       - name: Lint
@@ -39,6 +44,19 @@ jobs:
         timeout-minutes: 10
         shell: pwsh
         run: ./scripts/verify-phase4.ps1 -SkipBuild -Backend ${{ matrix.lua }}
+      - name: Run phase 5 DLL, injection and AA acceptance
+        timeout-minutes: 12
+        shell: pwsh
+        run: ./scripts/verify-phase5.ps1 -Backend ${{ matrix.lua }}
+      - name: Preserve phase 5 runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase5-runtime-${{ matrix.lua }}
+          path: |
+            target/phase5/runtime-*.log
+            target/phase5/runtime-*.json
+          if-no-files-found: warn
       - name: Preserve DLL runtime evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -58,7 +76,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: binaries-${{ matrix.lua }}
-          path: target/release/*.exe
+          path: |
+            target/release/*.exe
+            target/release/cer_injected_host.dll
   phase4-probe-build:
     name: Build controlled x64 probe
     runs-on: windows-latest

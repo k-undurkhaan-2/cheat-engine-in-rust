@@ -1,6 +1,48 @@
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
 static MODULE_POINTER_ROOT: AtomicUsize = AtomicUsize::new(0);
+struct CodePage(*mut std::ffi::c_void);
+impl CodePage {
+    fn new() -> Result<Self, Box<dyn std::error::Error>> {
+        use windows_sys::Win32::System::Memory::*;
+        let page = unsafe {
+            VirtualAlloc(
+                std::ptr::null(),
+                4096,
+                MEM_COMMIT | MEM_RESERVE,
+                PAGE_READWRITE,
+            )
+        };
+        if page.is_null() {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let owned = Self(page);
+        // A controlled six-byte function: mov eax,7; ret, identical on x86 and x64.
+        unsafe {
+            std::ptr::copy_nonoverlapping([0xb8u8, 7, 0, 0, 0, 0xc3].as_ptr(), page.cast(), 6);
+        }
+        let mut old = 0;
+        if unsafe { VirtualProtect(page, 4096, PAGE_EXECUTE_READ, &mut old) } == 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        Ok(owned)
+    }
+    fn execute(&self) -> u32 {
+        let entry: unsafe extern "C" fn() -> u32 = unsafe { std::mem::transmute(self.0) };
+        unsafe { entry() }
+    }
+}
+impl Drop for CodePage {
+    fn drop(&mut self) {
+        unsafe {
+            windows_sys::Win32::System::Memory::VirtualFree(
+                self.0,
+                0,
+                windows_sys::Win32::System::Memory::MEM_RELEASE,
+            );
+        }
+    }
+}
 use std::{
     io::{BufRead, Write},
     ptr::{read_volatile, write_volatile},
@@ -13,6 +55,12 @@ fn main() {
 }
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().collect();
+    // Opt-in owned-fixture execution is used exclusively by hosted runtime acceptance.
+    let code = args
+        .iter()
+        .any(|s| s == "--aa-fixture")
+        .then(CodePage::new)
+        .transpose()?;
     let size = args
         .iter()
         .position(|s| s == "--size-mib")
@@ -50,6 +98,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let root = Box::new((&*leaf as *const usize) as usize);
     MODULE_POINTER_ROOT.store((&*leaf as *const usize) as usize, Ordering::SeqCst);
     let info = json!({"pid":std::process::id(),"pointer_width":std::mem::size_of::<usize>(),"base":base as u64,"size":size,"value":base as u64,"double":unsafe{base.add(8)} as u64,"string":unsafe{base.add(32)} as u64,"wide_string":unsafe{base.add(64)} as u64,"pattern":unsafe{base.add(127)} as u64,"pointer_base":(&*root as *const usize) as u64,"module_pointer_base":(&MODULE_POINTER_ROOT as *const AtomicUsize) as u64});
+    let mut info = info;
+    info["code"] = json!(code.as_ref().map(|p| p.0 as u64));
     println!("{info}");
     std::io::stdout().flush()?;
     for line in std::io::stdin().lock().lines() {
@@ -58,6 +108,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let response = match words.next().unwrap_or("") {
             "exit" => break,
             "info" => info.clone(),
+            "execute" => match &code {
+                Some(code) => json!({"return":code.execute()}),
+                None => json!({"error":"AA fixture was not enabled"}),
+            },
             "get" => {
                 let value = unsafe { read_volatile(base.cast::<i32>()) };
                 json!({"value":value})

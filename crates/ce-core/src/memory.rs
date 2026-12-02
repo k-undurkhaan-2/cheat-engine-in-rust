@@ -30,7 +30,57 @@ pub struct MemoryRegion {
     pub kind: RegionKind,
 }
 
+/// Opaque operating-system page protection, retained verbatim for restoration.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PageProtection(pub u32);
+impl PageProtection {
+    pub const READ_WRITE: Self = Self(0x04);
+    pub const EXECUTE_READ_WRITE: Self = Self(0x40);
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct ProtectionRegion {
+    pub base: u64,
+    pub size: u64,
+    pub protection: PageProtection,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProcessIdentity {
+    pub pid: u32,
+    pub created: u64,
+}
+impl ProcessIdentity {
+    pub fn of(memory: &dyn MemoryAccess) -> Result<Self> {
+        Ok(Self {
+            pid: memory.pid(),
+            created: memory.creation_time()?,
+        })
+    }
+}
+
 pub trait MemoryAccess: Send + Sync {
+    /// Allocate target memory, optionally entirely within signed-rel32 reach of `near`.
+    fn allocate(
+        &self,
+        _size: usize,
+        _near: Option<u64>,
+        _protection: PageProtection,
+    ) -> Result<u64> {
+        Err(Error::Unsupported("target memory allocation".into()))
+    }
+    fn release(&self, _base: u64) -> Result<()> {
+        Err(Error::Unsupported("target memory release".into()))
+    }
+    fn protection(&self, _address: u64) -> Result<ProtectionRegion> {
+        Err(Error::Unsupported("target page protection query".into()))
+    }
+    fn protect(&self, _address: u64, _size: usize, _protection: PageProtection) -> Result<()> {
+        Err(Error::Unsupported("target page protection change".into()))
+    }
+    fn flush_instructions(&self, _address: u64, _size: usize) -> Result<()> {
+        Err(Error::Unsupported("instruction cache flush".into()))
+    }
     /// Stable creation identity for persistent captures. Test backends may override it.
     fn creation_time(&self) -> Result<u64> {
         Err(Error::Unsupported("process creation identity".into()))

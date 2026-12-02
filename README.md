@@ -10,11 +10,15 @@ Phase 3 adds threshold/delta scans, explicit CE float rounding, raw result pages
 V2 snapshots with V1 reading, persistent pointer maps and cross-session rescans,
 CT hierarchy/batch editing, and native ABI V3. One distribution includes vendored
 Lua 5.3.6 and 5.4.9, selected once at startup; the default remains 5.3.
+Phase 4 adds precompiled CER and ordinary C DLL calls. Phase 5 adds persistent
+DLL sessions, native x64 target execution, and x86/x64 Auto Assembler with mixed
+Lua/ASM and shared CT lifecycle management. See [phase 5 usage and recovery](docs/phase5.md)
+and the [AA compatibility list](docs/aa-compatibility.md).
 
 ## Build and verify
 
 Requirements: Windows 10/11 x64 and Visual Studio 2022 C++ x64/x86 Build Tools with
-a Windows SDK. Rust is pinned in `rust-toolchain.toml`. The optional bootstrap
+a Windows SDK, C++20 support, and CMake >= 3.31. Rust is pinned in `rust-toolchain.toml`. The optional bootstrap
 installs Rust under the ignored `target/toolchain` directory without changing the
 global PATH:
 

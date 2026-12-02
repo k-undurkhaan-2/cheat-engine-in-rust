@@ -21,7 +21,10 @@ EXPORT void buffers(const std::uint8_t* input, std::uint32_t input_size, std::ui
     for (std::uint32_t i=0; i<output_size; ++i) output[i]=input_size ? input[i%input_size] : 0;
     for (std::uint32_t i=0; i<inout_size; ++i) inout[i]^=0xff;
 }
-EXPORT std::int32_t counter() noexcept { static std::int32_t value=0; return ++value; }
+static volatile LONG counter_value=0;
+EXPORT std::int32_t counter() noexcept { return InterlockedIncrement(&counter_value); }
+EXPORT std::int32_t delayed_counter(std::uint32_t duration) noexcept { const auto value=counter(); Sleep(duration); return value; }
+EXPORT std::uint32_t execution_pid() noexcept { return GetCurrentProcessId(); }
 EXPORT std::int32_t sleep_ms(std::uint32_t duration) noexcept { Sleep(duration); return 7; }
 EXPORT void streams() noexcept { std::puts("ordinary stdout"); std::fputs("ordinary stderr\n",stderr); std::fflush(nullptr); }
 EXPORT void crash() noexcept { RaiseException(0xe0000001,EXCEPTION_NONCONTINUABLE,0,nullptr); }

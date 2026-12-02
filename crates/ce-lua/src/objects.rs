@@ -15,7 +15,15 @@ impl Record {
             .record(self.id)
             .map_err(lua_error)
     }
-    fn set(&self, key: &str, value: &str) -> mlua::Result<()> {
+    fn set(&self, lua: &Lua, key: &str, value: &str) -> mlua::Result<()> {
+        self.context
+            .table
+            .lock()
+            .map_err(lua_error)?
+            .clone()
+            .set(self.id, key, value)
+            .map_err(lua_error)?;
+        aa::before_edit(lua, &self.context, self.id, false).map_err(lua_error)?;
         self.context
             .set_record_field(self.id, key, value)
             .map_err(lua_error)
@@ -49,10 +57,13 @@ impl UserData for Record {
     fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
         fields.add_field_method_get("ID", |_, r| Ok(r.id));
         fields.add_field_method_get("Description", |_, r| Ok(r.record()?.description));
-        fields.add_field_method_set("Description", |_, r, v: String| r.set("description", &v));
+        fields.add_field_method_set("Description", |lua, r, v: String| {
+            r.set(lua, "description", &v)
+        });
         fields.add_field_method_get("Address", |_, r| Ok(r.record()?.address.base));
-        fields.add_field_method_set("Address", |_, r, v: Value| {
+        fields.add_field_method_set("Address", |lua, r, v: Value| {
             r.set(
+                lua,
                 "address",
                 &match v {
                     Value::Integer(i) => format!("{i:X}"),
@@ -78,61 +89,34 @@ impl UserData for Record {
                     .contains(&r.id))
         });
         fields.add_field_method_set("Active", |lua, r, v: bool| {
-            let record = r.record()?;
-            record.ensure_supported().map_err(lua_error)?;
-            let active = r.context.freezes.active(r.id)
-                || r.context
-                    .active_scripts
-                    .lock()
-                    .map_err(lua_error)?
-                    .contains(&r.id);
-            if active == v {
-                return Ok(());
-            }
-            if let Some(source) = record.script {
-                let sections = lua_sections(&source).map_err(lua_error)?;
-                lua.globals().set("syntaxcheck", false)?;
-                let returned = lua
-                    .load(if v { &sections.0 } else { &sections.1 })
-                    .set_name(format!("CT entry {}", r.id))
-                    .eval::<Value>()?;
-                if let Value::String(text) = returned
-                    && !text.as_bytes().is_empty()
-                {
-                    return Err(lua_error(
-                        "returning assembler text from CT Lua is unsupported",
-                    ));
-                }
-                let mut active = r.context.active_scripts.lock().map_err(lua_error)?;
-                if v {
-                    active.insert(r.id);
-                } else {
-                    active.remove(&r.id);
-                }
-                Ok(())
-            } else {
-                r.context.set_active(r.id, v).map_err(lua_error)
-            }
+            aa::activate(lua, &r.context, r.id, v).map_err(lua_error)
         });
         fields.add_field_method_get("IsGroupHeader", |_, r| Ok(r.record()?.group));
-        fields.add_field_method_set("IsGroupHeader", |_, r, v: bool| {
-            r.set("group", if v { "true" } else { "false" })
+        fields.add_field_method_set("IsGroupHeader", |lua, r, v: bool| {
+            r.set(lua, "group", if v { "true" } else { "false" })
         });
         fields.add_field_method_get("OffsetCount", |_, r| Ok(r.record()?.address.offsets.len()));
-        fields.add_field_method_set("OffsetCount", |_, r, count: usize| {
+        fields.add_field_method_set("OffsetCount", |lua, r, count: usize| {
             if count > 64 {
                 return Err(lua_error("at most 64 pointer offsets"));
             }
             let mut offsets = r.record()?.address.offsets;
             offsets.resize(count, 0);
-            r.set("offsets", &format_offsets(&offsets))
+            r.set(lua, "offsets", &format_offsets(&offsets))
         });
         fields.add_field_method_get("Offset", |_, r| Ok(Offsets(r.clone())));
         fields.add_field_method_get("Type", |_, r| Ok(type_code(r.record()?.value_type)));
-        fields.add_field_method_set("Type", |_, r, code: u32| r.set("type", type_name(code)?));
+        fields.add_field_method_set("Type", |lua, r, code: u32| {
+            r.set(lua, "type", type_name(code)?)
+        });
+        fields.add_field_method_get("Script", |_, r| Ok(r.record()?.script));
+        fields.add_field_method_set("Script", |lua, r, text: String| r.set(lua, "script", &text));
         fields.add_field_method_get("destroy", |lua, r| {
             let r = r.clone();
-            lua.create_function(move |_, ()| r.context.remove_record(r.id).map_err(lua_error))
+            lua.create_function(move |lua, ()| {
+                aa::before_edit(lua, &r.context, r.id, true).map_err(lua_error)?;
+                r.context.remove_record(r.id).map_err(lua_error)
+            })
         });
     }
 }
@@ -188,13 +172,13 @@ impl UserData for Offsets {
         });
         methods.add_meta_method(
             MetaMethod::NewIndex,
-            |_, r, (index, value): (usize, i64)| {
+            |lua, r, (index, value): (usize, i64)| {
                 let mut offsets = r.0.record()?.address.offsets;
                 if index >= offsets.len() {
                     return Err(lua_error("offset index out of range"));
                 }
                 offsets[index] = value;
-                r.0.set("offsets", &format_offsets(&offsets))
+                r.0.set(lua, "offsets", &format_offsets(&offsets))
             },
         );
     }

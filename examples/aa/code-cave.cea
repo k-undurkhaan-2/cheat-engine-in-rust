@@ -1,0 +1,18 @@
+// Set fixture_code to the "code" address from cer-test-target --aa-fixture.
+[ENABLE]
+aobscanregion(hook,fixture_code,fixture_code+6,B8 07 00 00 00 C3)
+assert(hook,B8 07 00 00 00)
+alloc(cave,512,hook)
+label(returnhere)
+registersymbol(cave)
+cave:
+mov eax,#42
+jmp returnhere
+hook:
+jmp cave
+returnhere:
+[DISABLE]
+hook:
+db B8 07 00 00 00
+unregistersymbol(cave)
+dealloc(cave)

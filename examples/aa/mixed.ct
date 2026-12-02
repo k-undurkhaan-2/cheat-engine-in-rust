@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<CheatTable CheatEngineTableVersion="45">
+  <CheatEntries>
+    <CheatEntry>
+      <ID>1</ID><Description>"Owned fixture: return 43"</Description>
+      <VariableType>Auto Assembler Script</VariableType>
+      <AssemblerScript><![CDATA[[ENABLE]
+{$lua}
+if syntaxcheck then print('Checking AA; Lua executes during this check') end
+return 'fixture_code:\nmov eax,#43'
+{$asm}
+[DISABLE]
+fixture_code:
+db B8 07 00 00 00
+]]></AssemblerScript>
+    </CheatEntry>
+  </CheatEntries>
+</CheatTable>

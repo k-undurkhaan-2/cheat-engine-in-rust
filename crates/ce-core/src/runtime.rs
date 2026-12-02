@@ -12,7 +12,31 @@ use std::{
 
 #[derive(Clone, Default)]
 pub struct Cancellation(Arc<AtomicBool>, Option<Arc<Cancellation>>);
+thread_local! {
+    static CANCELLATION_OVERRIDES: std::cell::RefCell<Vec<(usize, Cancellation)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 impl Cancellation {
+    /// Run cleanup against an independent token on this thread, without resetting or
+    /// changing cancellation observed by concurrent jobs or their child tokens.
+    pub fn with_override<T>(&self, token: &Cancellation, action: impl FnOnce() -> T) -> T {
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                CANCELLATION_OVERRIDES.with(|stack| {
+                    stack.borrow_mut().pop();
+                });
+            }
+        }
+        let key = Arc::as_ptr(&self.0) as usize;
+        assert_ne!(
+            key,
+            Arc::as_ptr(&token.0) as usize,
+            "cleanup token must be independent"
+        );
+        CANCELLATION_OVERRIDES.with(|stack| stack.borrow_mut().push((key, token.clone())));
+        let _restore = Restore;
+        action()
+    }
     pub fn child(&self) -> Self {
         Self(Arc::default(), Some(Arc::new(self.clone())))
     }
@@ -23,6 +47,17 @@ impl Cancellation {
         self.0.store(true, Ordering::Release);
     }
     pub fn is_cancelled(&self) -> bool {
+        let replacement = CANCELLATION_OVERRIDES.with(|stack| {
+            stack
+                .borrow()
+                .iter()
+                .rev()
+                .find(|(key, _)| *key == Arc::as_ptr(&self.0) as usize)
+                .map(|(_, token)| token.clone())
+        });
+        if let Some(token) = replacement {
+            return token.is_cancelled();
+        }
         self.0.load(Ordering::Acquire)
             || self.1.as_ref().is_some_and(|parent| parent.is_cancelled())
     }
@@ -237,6 +272,17 @@ impl ScriptContext {
             if removed.len() == before {
                 break;
             }
+        }
+        if self
+            .active_scripts
+            .lock()
+            .map_err(|_| invalid("script state lock"))?
+            .iter()
+            .any(|id| removed.contains(id))
+        {
+            return Err(invalid(
+                "disable active scripts through the session coordinator before removing records",
+            ));
         }
         table.remove(id)?;
         for id in removed {
