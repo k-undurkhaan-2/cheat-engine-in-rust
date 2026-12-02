@@ -10,53 +10,68 @@ Phase 3 adds threshold/delta scans, explicit CE float rounding, raw result pages
 V2 snapshots with V1 reading, persistent pointer maps and cross-session rescans,
 CT hierarchy/batch editing, and native ABI V3. One distribution includes vendored
 Lua 5.3.6 and 5.4.9, selected once at startup; the default remains 5.3.
-Phase 4 adds precompiled CER and ordinary C DLL calls. Phase 5 adds persistent
-DLL sessions, native x64 target execution, and x86/x64 Auto Assembler with mixed
-Lua/ASM and shared CT lifecycle management. See [phase 5 usage and recovery](docs/phase5.md)
-and the [AA compatibility list](docs/aa-compatibility.md).
+Phase 4 adds precompiled CER and ordinary C DLL calls. Phase 5 is implemented and
+has passed hosted Windows acceptance: persistent DLL sessions, native x64 target
+execution, and x86/x64 Auto Assembler with mixed Lua/ASM and shared CT lifecycle
+management. See [phase 5 usage and recovery](docs/phase5.md), the
+[AA compatibility list](docs/aa-compatibility.md), and the
+[recorded acceptance results](#phase-5-validation).
 
 ## Build and verify
 
 Requirements: Windows 10/11 x64 and Visual Studio 2022 C++ x64/x86 Build Tools with
-a Windows SDK, C++20 support, and CMake >= 3.31. Rust is pinned in `rust-toolchain.toml`. The optional bootstrap
-installs Rust under the ignored `target/toolchain` directory without changing the
-global PATH:
+a Windows SDK, C++20 support, and CMake >= 3.31. Rust is pinned in
+`rust-toolchain.toml`. The optional bootstrap installs Rust under the ignored
+`target/toolchain` directory without changing the global PATH.
+
+Local verification is limited to static checks, unit/mock tests, builds and
+static package inspection. Actual DLL loading, injection, AA patching and
+generated-code execution run only on GitHub-hosted Windows CI. Use these local
+commands; do not combine `lua53` and `lua54` or use `--all-features`:
 
 ```powershell
 .\scripts\bootstrap.ps1
 . .\scripts\env.ps1
 cargo build --locked --workspace
 cargo build --locked -p ce-cli --bin cer-test-target --target i686-pc-windows-msvc
-cargo test --locked --workspace
 cargo fmt --all -- --check
-cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo build --locked --workspace --release
+foreach ($backend in @('lua53', 'lua54')) {
+    cargo test --locked --workspace --lib --bins --no-default-features --features "ce-cli/$backend,ce-lua/$backend"
+    cargo clippy --locked --workspace --all-targets --no-default-features --features "ce-cli/$backend,ce-lua/$backend" -- -D warnings
+}
 # Build both backends into separate directories and assemble target/dist/cer.
-.\scripts\package.ps1
-python scripts/verify_package.py
-# Test the alternative backend. Do not combine lua53 and lua54 / --all-features.
-cargo test --locked --workspace --no-default-features --features ce-cli/lua54,ce-lua/lua54
+.\scripts\package.ps1 -SkipRuntimeVerification
+python scripts/verify_package.py --static-only
 ```
 
-The x86 fixture must be built before integration tests. `CER_X86_TARGET` can
-override its path. Release artifacts are `target/release/cer.exe`,
-`cer-script-host.exe`, and `cer-test-target.exe`; keep the script host next to
-`cer.exe`. Running an existing C++ DLL uses no compiler, but the CLI's `cpp`
-command compiles source and therefore requires the Build Tools.
+The [Windows workflow](.github/workflows/windows.yml) runs the full workspace
+tests and explicit native acceptance suites for both Lua backends. The x86
+fixture must be built before integration tests; `CER_X86_TARGET` can override its
+path. A direct `cargo build --locked --workspace --release` produces `cer.exe`,
+`cer-script-host.exe`, `cer-test-target.exe` and `cer_injected_host.dll` under
+`target/release`. Keep both native hosts next to `cer.exe`. Running an existing
+DLL or an AA script uses no compiler or external assembler; the CLI's `cpp`
+command compiles source and requires the Build Tools.
 
 Prebuilt executables require the x64 Visual C++ v14 runtime and Windows CRT
-(`VCRUNTIME140.dll` is still an import). Build Tools are not required to execute
-`dll run`/`dll call`; see [runtime prerequisites](docs/dll-calls.md#loading-and-building-examples).
+(`VCRUNTIME140.dll` is still an import). Build Tools are not required for
+precompiled DLL calls or AA scripts; see
+[runtime prerequisites](docs/dll-calls.md#loading-and-building-examples).
 
-The dual-runtime package includes `cer.exe` (5.3), `cer-lua54.exe` (5.4), the C++
-host, SDK, examples and documentation. `cer --lua-version 5.4 --pid <PID>` chooses
-5.4 before attaching. `cer --json runtime` reports the active backend. Keep both
-executables together; a missing or mismatched companion is an explicit error.
-See [phase 3 usage and contracts](docs/phase3.md) for the complete workflows.
+The dual-runtime package includes `cer.exe` (5.3), `cer-lua54.exe` (5.4),
+`cer-script-host.exe`, `cer_injected_host.dll`, the controlled test target, SDK,
+precompiled DLLs, AA/CT/Lua examples, documentation and AsmTK/AsmJit license
+notices. `cer --lua-version 5.4 --pid <PID>` chooses 5.4 before attaching.
+`cer --json runtime` reports the active backend. Keep both Lua executables
+together; a missing or mismatched companion is an explicit error.
+See [phase 3 usage and contracts](docs/phase3.md) for scan, pointer and snapshot workflows.
 Measured release comparisons and resource costs are recorded in the
 [phase 3 performance report](docs/phase3-performance.md).
 
 ## Try the full workflow
+
+The native execution examples below are also used as hosted CI fixture recipes;
+follow the verification boundary above when reproducing their runtime checks.
 
 Run `cer-test-target.exe` in one terminal. It prints JSON containing a PID, memory
 addresses, a pointer-chain root, and the allocated range. Keep it running; its
@@ -93,19 +108,22 @@ with `--pid <PID>` or `attach <PID>`. Commands at the prompt and in command file
 accept an optional `cer` or `cer.exe` prefix, so `cer --help`, `--help`,
 `cer scan --help`, and `cer --pid <PID> read <ADDRESS> i32` work there too.
 Help and version requests keep the session open. Selecting a PID uses the same
-attachment path as `attach`: it stops existing freezes and scripts and clears
-the previous scan state before connecting. `--json` and `--commands` are startup
-options; pass them when launching the executable. In JSON sessions, help and
-version responses use the `help` and `version` fields instead of `error`.
+attachment path as `attach`: it stops scripts, disables active AA/CT scripts,
+unloads DLL sessions, stops freezes and clears the previous scan state before
+connecting. Cleanup failure retains the existing session for recovery.
+`--json` and `--commands` are startup options; pass them when launching the
+executable. In JSON sessions, help and version responses use the `help` and
+`version` fields instead of `error`.
 
 Address expressions are hexadecimal by default; use `#12345` for decimal.
 Supported forms include `module.exe+1234`, `"module name.exe"+20`, registered
 symbols, and nested dereferences such as `[[module.exe+100]+20]+8`. CT pointer
 offsets are interpreted in CE order (last XML offset first).
 
-Interactive script commands start background tasks. Use `jobs`, `wait`, or
-`stop`; only one script task runs at a time. Lua globals persist between successful
-script executions in an attached session. A new process or table resets the Lua
+Interactive Lua, C++ and DLL load/invoke/run/call commands start background tasks.
+Use `jobs`, `wait`, or `stop`; only one script task runs at a time. Lua globals
+persist between successful script executions in an attached session. A new
+process or table resets the Lua
 runtime. Freezes last for the session; use interactive mode or a batch containing
 `wait <milliseconds>` when freezing values.
 
@@ -135,9 +153,11 @@ Windows paths with **single quotes** to preserve backslashes. Use `cer --help`,
   Each worker appends its blocks to one file to avoid many tiny files.
   The default is up to four workers and a 256 MiB scanner buffer budget. Results
   are paginated and do not allocate a vector containing every matching address.
-- `sdk/cer.hpp` defines the versioned C++ ABI and typed helpers. Both modes load
-  the same DLL and call the same entry point. The isolated host accesses the
-  target through a duplicated process handle, avoiding per-read IPC.
+- `sdk/cer.hpp` defines the versioned C++ ABI and typed helpers. All three DLL
+  modes support CER V1-V3 without changing their layouts. The isolated host
+  accesses the target through a duplicated process handle, avoiding per-read
+  IPC. The injected host builds callbacks and argument storage inside the x64
+  target; controller function pointers never cross the process boundary.
 
 See [compatibility](docs/compatibility.md) for the exact CT/Lua subset and lifecycle
 contracts, and [architecture](docs/architecture.md) for implementation details.
@@ -151,7 +171,8 @@ build to compare both readers against controlled x64/x86 targets.
 
 ## Performance baseline
 
-Build release binaries, then run:
+Build release binaries, then run this native benchmark on a GitHub-hosted Windows
+runner:
 
 ```powershell
 . .\scripts\env.ps1
@@ -160,7 +181,7 @@ Build release binaries, then run:
 
 The benchmark writes JSON and CSV. Every sample uses a fresh scanner process and
 a deterministic fixture. It measures exact, unknown, changed, and high-hit-rate
-scans, plus both native execution modes with scalar and batched memory reads.
+scans, plus isolated and inproc C++ execution with scalar and batched memory reads.
 Compilation and execution timings are separate. See [benchmark methodology and
 baseline](docs/benchmark.md). Relative performance against Cheat Engine is not
 claimed by this release.
@@ -176,28 +197,135 @@ timings. Normal `scan`/`next` output also includes `worker_timings`: read, match
 and snapshot wall seconds summed across workers. These overlapping times help
 locate a bottleneck and must not be added together as end-to-end or CPU time.
 
-The current scope excludes GUI functionality, Linux, full Auto Assembler, debugger/driver
-features, and code execution inside the target process.
-## Precompiled DLL support (phase 4)
+## DLL execution and persistent sessions
 
-Run an existing CER V1–V3 script DLL, or call a declared ordinary C export without
-attaching a target:
+Run an existing CER V1-V3 script DLL against an attached target, or call a declared
+ordinary C export without attaching when using isolated/inproc mode:
 
 ```powershell
 cer --pid 1234 dll run .\script.dll --mode isolated
 cer dll call .\ordinary.dll --entry add --spec .\examples\dll\specs\add.json
+cer --pid 1234 dll run .\script.dll --mode injected
 ```
 
-Both accept `--mode isolated|inproc`, `--timeout-ms` (default 30000), and
-`--background`, with REPL, command-file, JSON and job-control support. C calls
+`dll run`, `dll call` and `cpp` accept `--mode isolated|inproc|injected`,
+`--timeout-ms` (default 30000), and `--background`, with REPL, command-file, JSON
+and job-control support. The default mode remains isolated; injected execution
+requires an attached native x64 target. The one-shot commands unload after the
+call completes, retaining ownership if an injected call is still pending. C calls
 cover integers, floats, UTF-8/UTF-16, null pointers and byte buffers from a strict
-versioned JSON spec. DLL execution needs no compiler. `cpp` continues to compile
-source. See [DLL usage](docs/dll-calls.md) and the [phase 4 design and validation
-boundary](docs/phase4.md). Release packages include precompiled demonstration DLLs.
+versioned JSON CallSpec V1. CER ABI V1-V3 and CallSpec V1 remain compatible.
 
-The x64 injection prototype is an independent Cargo example with an owned test
-target; it does not add a general injected mode. The Windows GitHub Actions
-workflow runs the DLL acceptance suite for both Lua backends, five controlled
-probe scenarios, and compiler-free release-package calls. Runtime checks run on
-GitHub-hosted Windows runners; local checks remain limited to static analysis,
-unit tests and builds. See [CI checks and evidence](docs/phase4-ci.md).
+Use a REPL or command-file session to retain a module across calls. In this REPL
+example, replace `<MODULE_ID>` with the ID reported after the load's `wait`:
+
+```text
+dll inspect examples/dll/bin/ordinary.dll
+dll load examples/dll/bin/ordinary.dll --mode isolated
+wait
+dll invoke <MODULE_ID> --entry counter --spec examples/dll/specs/counter.json
+wait
+dll invoke <MODULE_ID> --entry counter --spec examples/dll/specs/counter.json
+wait
+dll list
+dll unload <MODULE_ID>
+```
+
+The counter returns 1, then 2; unloading and reloading resets it. `dll inspect`
+reads PE architecture, imports, exports and CER entry presence without loading
+the DLL. Use `dll invoke <MODULE_ID> --cer` for a CER entry; `--cer` is exclusive
+with `--entry`/`--spec`. Each isolated module owns a child host, inproc modules
+remain in the controller, and injected modules remain in the target host.
+
+| Mode | Timeout/cancellation and cleanup |
+| --- | --- |
+| `isolated` | Terminate and reap the module's child host; retain bounded call logs and failure diagnostics. |
+| `inproc` | Request cooperative cancellation and retain call storage and the library until return. |
+| `injected` | Request cooperative cancellation and retain the pending request; use `dll list` and `dll wait <MODULE_ID>` to observe completion without replaying it. |
+
+Busy modules cannot be unloaded. For pending injected calls, `dll list` preserves
+errors and completed results, reporting `result_available` until the result is
+collected. Injected CER logs use the session protocol without redirecting target
+stdout/stderr. A controller disconnect requests cancellation and cleanup after the worker returns;
+cleanup never terminates the user's target. See [DLL usage](docs/dll-calls.md) and
+[phase 5 recovery](docs/phase5.md#timeouts-and-recovery).
+
+## Auto Assembler and CT lifecycle
+
+The independent `ce-aa` engine supports x86/x64 targets using pinned, statically
+embedded AsmTK and AsmJit. Its CE subset includes enable/disable sections, defines,
+forward labels, near allocations, symbols, assertions, AOB scans, raw memory
+copying, page protection and data directives, plus Intel instructions including
+x87 and SSE/SSE2. The [compatibility list](docs/aa-compatibility.md) specifies
+supported syntax, numeric rules, limits and unsupported controls.
+
+For the hosted `cer-test-target --aa-fixture` example, attach to its reported PID
+and register its `code` and `value` addresses. Use the activation ID returned by
+`aa enable`:
+
+```text
+symbol fixture_code <CODE_ADDRESS_IN_HEX>
+symbol fixture_value <VALUE_ADDRESS_IN_HEX>
+aa check examples/aa/code-cave.cea
+aa enable examples/aa/code-cave.cea
+aa list
+aa disable <ACTIVATION_ID>
+```
+
+`aa enable` requires a REPL or command-file session; command-file completion
+cleans up its activations. For a standalone script, use
+`cer --pid <PID> aa run script.cea` to keep the activation alive until Ctrl+C or
+target exit, then disable it. Lua `autoAssemble` and `autoAssembleCheck`, CT
+`Active`, table commands and MemoryRecord APIs share the same coordinator.
+`{$lua}` / `{$asm}` blocks and Lua
+returning assembly text are supported; see the [mixed Lua](examples/aa/mixed.lua)
+and [mixed CT](examples/aa/mixed.ct) examples.
+
+Checks set `syntaxcheck=true` while executing Lua blocks and may temporarily
+allocate target memory. They are not side-effect-free, and arbitrary Lua effects
+are not rolled back. `targetself=true` is unsupported. CT import itself executes
+neither Lua nor AA, and activation handles are session-bound and never serialized
+to CT XML.
+
+Normal exit, target switch and table replacement disable activations in reverse
+order before unloading DLLs. Editing or deleting an active script first disables
+its saved version. Rollback checks bytes and protections before restoring them;
+multi-address writes are not atomic. Failed restoration, instruction-cache flush
+or resource release retains recovery state for `aa list` / `aa disable <ID>` and
+prevents silently discarding the session. See the
+[ownership and failure contract](docs/phase5.md#ownership-and-failure-behavior).
+
+## Phase 5 validation
+
+The implementation at
+[`680f4eb`](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/commit/680f4ebb1d76ecf3e46901702306670098bc2fea)
+passed [branch CI run 46893572792](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/46893572792)
+and [PR CI run 46893584553](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/46893584553).
+These are recorded acceptance results for that implementation revision; later
+branch checks are available in the [Windows workflow](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/workflows/windows.yml).
+
+| Acceptance group | Recorded result |
+| --- | --- |
+| Workspace tests | 113 passed per Lua backend; 12 native tests run separately below. |
+| Phase 4 DLL regression | 4 passed per backend. |
+| Phase 5 native acceptance | 8 passed per backend, including persistent DLL state, x64 injected CER/C calls, cancellation/disconnect handling, executed x86/x64 code caves, mixed Lua/ASM, CT activation and CLI cleanup. |
+| Controlled x64 probe | All 5 success/failure/timeout/target-exit scenarios passed. |
+| Release package | Dual Lua, compiler-free DLL/AA execution, all three DLL modes, CER V1-V3, adjacent dependencies, paths with spaces, stdio/cwd/exit, Ctrl+C and companion validation passed. |
+| Scan comparison | 15 scenario/size cells; no latest elapsed or matching-phase flags above 10% against the retained scan baseline. |
+
+Both runs retain `phase4-dll-*`, `phase5-runtime-*`, `phase4-probe-*` and
+`phase4-package-evidence` artifacts, plus the tested `cer-windows-x64` distribution.
+The PR run also retains `phase3-benchmarks` with environment details and raw
+JSON/CSV samples. Native acceptance logs and JSON bind results to the checkout
+SHA, run ID, backend and expected test count. See
+[reproduction and evidence](docs/phase5.md#reproduction-and-evidence) for the
+hosted scripts. The phase 4 injection prototype remains a controlled regression
+fixture alongside the production x64 injected mode.
+
+## Scope
+
+The current scope excludes GUI functionality, Linux, full CE Auto Assembler
+compatibility, x86 injection hosts, debugger/driver features and CER ABI V4.
+AA `loadlibrary`, `createthread`, `globalalloc`, C blocks and debugger controls
+are explicitly unsupported. Native x64 target execution and the documented
+x86/x64 AA subset are implemented.
