@@ -25,6 +25,16 @@ impl CodePage {
         if unsafe { VirtualProtect(page, 4096, PAGE_EXECUTE_READ, &mut old) } == 0 {
             return Err(std::io::Error::last_os_error().into());
         }
+        if unsafe {
+            windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache(
+                windows_sys::Win32::System::Threading::GetCurrentProcess(),
+                page,
+                6,
+            )
+        } == 0
+        {
+            return Err(std::io::Error::last_os_error().into());
+        }
         Ok(owned)
     }
     fn execute(&self) -> u32 {

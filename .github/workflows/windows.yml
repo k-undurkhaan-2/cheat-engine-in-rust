@@ -38,6 +38,7 @@ jobs:
       - name: Test
         run: cargo test --locked --workspace --no-default-features --features ce-cli/${{ matrix.lua }},ce-lua/${{ matrix.lua }}
       - name: Build precompiled DLL fixtures
+        id: dll-fixtures
         shell: pwsh
         run: ./scripts/build-phase4-dlls.ps1
       - name: Run phase 4 DLL acceptance
@@ -45,6 +46,7 @@ jobs:
         shell: pwsh
         run: ./scripts/verify-phase4.ps1 -SkipBuild -Backend ${{ matrix.lua }}
       - name: Run phase 5 DLL, injection and AA acceptance
+        if: ${{ !cancelled() && steps.dll-fixtures.outcome == 'success' }}
         timeout-minutes: 12
         shell: pwsh
         run: ./scripts/verify-phase5.ps1 -Backend ${{ matrix.lua }}

@@ -325,11 +325,10 @@ impl Client {
             match poll {
                 Ok(Some(response)) => {
                     if response.version != SESSION_PROTOCOL_VERSION {
-                        self.broken = true;
-                        return Err(invalid("host protocol version mismatch"));
+                        return Err(self.fail(invalid("host protocol version mismatch")));
                     }
                     if response.id != request {
-                        return Err(invalid("unexpected host response ID"));
+                        return Err(self.fail(invalid("unexpected host response ID")));
                     }
                     match response.event {
                         Event::Logs { lines } => {
@@ -354,23 +353,31 @@ impl Client {
                             return Ok(());
                         }
                         _ => {
-                            self.broken = true;
-                            return Err(invalid("unexpected host event"));
+                            return Err(self.fail(invalid("unexpected host event")));
                         }
                     }
                 }
                 Err(e) => {
-                    self.broken = true;
-                    return Err(e);
+                    return Err(self.fail(ce_core::Error::Script(format!(
+                        "native host disconnected or crashed: {e}"
+                    ))));
                 }
                 Ok(None) => break,
             }
         }
         if self.owner.finished()? {
-            self.broken = true;
-            return Err(invalid("native host exited or target crashed"));
+            return Err(self.fail(invalid("native host exited or target crashed")));
         }
         Ok(())
+    }
+    fn fail(&mut self, error: ce_core::Error) -> ce_core::Error {
+        self.broken = true;
+        if matches!(self.owner, Owner::Isolated(_)) {
+            self.owner.kill();
+            self.pending = None;
+            let _ = self.collect_output();
+        }
+        error
     }
     fn collect_output(&mut self) -> Result<()> {
         if let Some(output) = &mut self.output {
