@@ -1,6 +1,6 @@
-# CER snapshot directory format, versions 1 and 2
+# CER snapshot directory format, versions 1 through 3
 
-New datasets use version 2. Both Rust and Python accept versions 1 and 2 and
+New datasets use version 3. Both Rust and Python accept versions 1 through 3 and
 require each frame's version to match its manifest. The binary layouts below
 are unchanged. V2 adds `rounding` to query definitions and `copy_on_write` plus
 `address_suffix` to selection options; it also admits threshold/delta modes.
@@ -8,6 +8,68 @@ Region COW metadata is `true`, `false`, or unknown (`null`/absent). Old V1 frame
 remain unknown, never inferred as false. Defaults are omitted in serialized
 definitions to retain V1 compatibility. V1 can be appended using its original
 definition; new query/filter semantics are rejected before publication.
+
+V3 adds per-frame region observations to candidate-windows and memory-regions.
+V1/V2 remain readable and appendable in their original format; appending does
+not upgrade their metadata. Start a new V3 series to collect native region
+attributes. Binary layouts and the native CER V1/V2/V3 ABI tables are unchanged.
+
+## Region observations (V3)
+
+Every window/range frame has `regions`, `region_query` and
+`stats.region_metadata_complete`. `regions` is ordered and disjoint and retains
+the full native `base,size` of each region intersecting the selected windows,
+including committed, reserved, free, guard and inaccessible regions. It is not
+clipped to captured bytes, and `allocation_base` is not substituted for `base`.
+Overlapping windows share observations. Fixed captures reuse selection addresses,
+but query their current regions again before reading bytes in every frame.
+
+Each region's `win32` object stores unmodified `state,protect,type,allocation_base,
+allocation_protect,valid_fields`. Flags are u32 integers; allocation addresses
+use the same hexadecimal text format as other snapshot addresses. A value is
+usable only when its validity bit is set:
+
+| Field | Bit | Validity |
+| --- | --- | --- |
+| `state` | 1 | Every successful query |
+| `protect` | 2 | Committed regions |
+| `type` | 4 | Committed or reserved regions |
+| `allocation_base` | 8 | Committed or reserved regions |
+| `allocation_protect` | 16 | Committed or reserved, and nonzero |
+
+Raw values are retained even when undefined. In particular, reserved `protect`
+and the four non-state fields of free regions must not become algorithm inputs.
+Zero `allocation_protect` denotes unavailable protection information. Unknown
+state/type values are retained; unknown classifications use `kind: "Unknown"`.
+Noncommitted regions have false readable/writable/executable flags and unknown
+COW. See the [Win32 field contract](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-memory_basic_information).
+
+`region_query` contains `started_us,finished_us,errors`. Each error stores
+`query_address,start,end,win32_code,reason`: a failed query location and an
+unconfirmed selected interval `[start,end)`. The collector walks forward from
+address zero to preserve full boundaries (including free-region prefixes).
+On a query failure or invalid returned boundary it stops enumeration, keeps
+confirmed regions and records all remaining selected intervals as gaps. It
+does not infer boundaries by skipping pages. Cancellation and target exit abort
+the current frame. Metadata observations and subsequent byte reads are separate
+live observation intervals, not an atomic process snapshot.
+
+`region_metadata_complete` is true when every resolved selection has region
+coverage, false for query gaps/unsupported queries/unresolved selections, and
+absent or null for uncollected metadata (legacy frames and exact pools).
+Undefined fields prescribed by Win32 do not make a successful query incomplete.
+`capture_complete` continues to describe bytes only. Overall capture completeness
+requires all applicable discovery, byte and metadata completeness flags.
+Readers never infer native fields for legacy frames.
+
+Rust `window_regions(frame,address,length)` and Python's identically named method
+return full intersecting regions, clipped `region_query_errors` and nullable
+`region_metadata_complete`. V3 window/range JSONL exports add those three fields
+to sample and block rows. CSV adds the same columns, with arrays encoded as JSON
+inside CSV cells. Older versions retain their export shape. Verification checks
+region order/bounds, field validity, query times, exact coverage by regions or
+explicit gaps, and completeness. Existing 16 MiB metadata limits still apply;
+oversized metadata fails publication rather than being truncated.
 
 All binary integers and values are little-endian. JSON is UTF-8. Text addresses
 are `0x` followed by 16 hexadecimal digits. Timestamps ending `_us` are Unix UTC

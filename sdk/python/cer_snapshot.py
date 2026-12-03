@@ -1,4 +1,4 @@
-"""Streaming reader for CER snapshot formats 1 and 2; Python 3.11+, standard library only.
+"""Streaming reader for CER snapshot formats 1 through 3; Python 3.11+, standard library only.
 
 Addresses are hex strings in interchange records; bytes/valid are hexadecimal,
 with one 00/01 validity byte per payload byte. No process APIs are used.
@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 import struct
+from bisect import bisect_right
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -70,7 +71,7 @@ class Dataset:
     def __init__(self, directory):
         self.root = Path(directory).resolve()
         self.manifest = _json(_member(self.root, "manifest.json"))
-        if self.manifest["version"] not in (1, 2) or self.manifest["identity"]["pointer_width"] not in (4, 8):
+        if self.manifest["version"] not in (1, 2, 3) or self.manifest["identity"]["pointer_width"] not in (4, 8):
             raise ValueError("unsupported snapshot format")
 
     def directory(self, frame):
@@ -90,7 +91,22 @@ class Dataset:
         if (meta["version"] != self.manifest["version"] or meta["index"] != frame or meta["mode"] != request["mode"]
                 or meta["sampling"] != request["sampling"] or not 0 < meta["chunk_size"] <= MAX_JSON):
             raise ValueError("invalid frame metadata")
+        if meta["version"] < 3:
+            meta["region_query"] = None
+            meta["stats"]["region_metadata_complete"] = None
+            for region in meta["regions"]:
+                region.pop("win32", None)
+                if meta["version"] == 1:
+                    region["copy_on_write"] = None
         return meta
+
+    def window_regions(self, frame, address, length):
+        """Return full regions, clipped query gaps, and nullable metadata completeness."""
+        limit = (1 << 32) if self.manifest["identity"]["pointer_width"] == 4 else NONE
+        if (address < 0 or length < 0 or address + length > NONE
+                or length != 0 and address + length > limit):
+            raise ValueError("window range overflow")
+        return _window_regions(self.frame(frame), address, length)
 
     def iter_blocks(self, frame):
         meta = self.frame(frame)
@@ -181,6 +197,8 @@ class Dataset:
                 address = int(block["base"], 16)
                 sample = self._sample(f"block:{address:016X}", address, "bytes", data, valid, None, address, len(data))
                 sample["source"] = block
+                if meta["version"] >= 3:
+                    sample.update(_window_regions(meta, address, len(data)))
                 yield sample
             return
         previous = None
@@ -219,6 +237,8 @@ class Dataset:
                     data, valid = cursor.read(address, width)
                 result = self._sample(key, address, TYPES[ty], data, valid, None, start, length)
                 result["source"] = description
+                if meta["version"] >= 3:
+                    result.update(_window_regions(meta, start, length))
                 yield result
 
     @staticmethod
@@ -267,7 +287,136 @@ class Dataset:
                     readable += sum(valid)
                 if (total, readable) != (stats["requested_bytes"], stats["readable_bytes"]):
                     raise ValueError("block statistics mismatch")
+            self._verify_regions(index, meta)
         return {"verified": True, "frames": len(self.manifest["frames"])}
+
+    def _verify_regions(self, frame, meta):
+        if meta["version"] < 3:
+            return
+        query, complete = meta.get("region_query"), meta["stats"].get("region_metadata_complete")
+        if meta["mode"] == "exact-pool":
+            if query is not None or complete is not None:
+                raise ValueError("exact pools do not have region observations")
+            return
+        if (query is None or type(complete) is not bool or not
+                meta["started_us"] <= query["started_us"] <= query["finished_us"] <= meta["finished_us"]):
+            raise ValueError("invalid region query metadata or times")
+        width = self.manifest["identity"]["pointer_width"]
+        limit = (1 << 32) if width == 4 else NONE
+        regions, errors = meta["regions"], query["errors"]
+        bounds, gaps = [], []
+        previous = 0
+        for region in regions:
+            if type(region["size"]) is not int:
+                raise ValueError("invalid region size")
+            start, end = int(region["base"], 16), int(region["base"], 16) + region["size"]
+            if not previous <= start < end <= limit:
+                raise ValueError("invalid region bounds/order")
+            previous = end
+            _validate_win32(region, width)
+            bounds.append((start, end))
+        previous = 0
+        for error in errors:
+            start, end = int(error["start"], 16), int(error["end"], 16)
+            query_address = int(error["query_address"], 16)
+            if (not previous <= start < end <= limit or not 0 <= query_address <= start
+                    or not error["reason"] or (error["win32_code"] is not None and
+                    (type(error["win32_code"]) is not int or not 0 <= error["win32_code"] <= 0xFFFFFFFF))):
+                raise ValueError("invalid region query gap")
+            previous = end
+            i = bisect_right(bounds, start, key=lambda r: r[1])
+            if i < len(bounds) and bounds[i][0] < end:
+                raise ValueError("region query gap overlaps an observed region")
+            gaps.append((start, end))
+        used, gap_coverage = [False] * len(bounds), [0] * len(gaps)
+        selection = self.directory(0 if meta["sampling"] == "fixed" else frame)
+        unresolved, previous = False, 0
+        with _member(selection, "selection.bin").open("rb") as file:
+            while first := file.read(1):
+                address, _, _, _, start, length = struct.unpack("<6Q", first + _read(file, 47))
+                if address == NONE:
+                    unresolved = True
+                    continue
+                end = start + length
+                if not previous <= start < end <= limit:
+                    raise ValueError("invalid region selection")
+                previous = start
+                at = start
+                i = bisect_right(bounds, at, key=lambda r: r[1])
+                j = bisect_right(gaps, at, key=lambda r: r[1])
+                while at < end:
+                    if i < len(bounds) and bounds[i][0] <= at < bounds[i][1]:
+                        used[i] = True
+                        at = min(end, bounds[i][1])
+                        i += 1
+                    elif j < len(gaps) and gaps[j][0] <= at < gaps[j][1]:
+                        covered = max(gap_coverage[j], gaps[j][0])
+                        if at > covered:
+                            raise ValueError("region query gap includes unselected bytes")
+                        at = min(end, gaps[j][1])
+                        gap_coverage[j] = max(covered, at)
+                        j += 1
+                    else:
+                        raise ValueError("selected window has unaccounted region metadata")
+        if (not all(used) or any(coverage != gap[1] for gap, coverage in zip(gaps, gap_coverage))
+                or complete != (not errors and not unresolved)):
+            raise ValueError("region metadata coverage/completeness mismatch")
+
+
+def _validate_win32(region, width):
+    raw = region.get("win32")
+    if raw is None:
+        raise ValueError("missing Win32 region metadata")
+    if (any(type(region[field]) is not bool for field in ("readable", "writable", "executable"))
+            or region.get("copy_on_write") is not None and type(region["copy_on_write"]) is not bool):
+        raise ValueError("invalid derived region attributes")
+    for field in ("state", "protect", "type", "allocation_protect", "valid_fields"):
+        if type(raw[field]) is not int or not 0 <= raw[field] <= 0xFFFFFFFF:
+            raise ValueError("invalid Win32 field")
+    allocated = raw["state"] in (0x1000, 0x2000)
+    committed = raw["state"] == 0x1000
+    expected = 1 | ((4 | 8 | (16 if raw["allocation_protect"] else 0)) if allocated else 0) | (2 if committed else 0)
+    allocation = int(raw["allocation_base"], 16)
+    if (raw["valid_fields"] != expected or not 0 <= allocation <= NONE or allocated and
+            (allocation > int(region["base"], 16) or width == 4 and allocation >= 1 << 32)):
+        raise ValueError("invalid Win32 region validity or allocation base")
+    protect = raw["protect"] & 255
+    derived = (committed and not raw["protect"] & 0x100 and protect in (2, 4, 8, 32, 64, 128),
+               committed and protect in (4, 8, 64, 128), committed and protect in (16, 32, 64, 128),
+               protect in (8, 128) if committed else None,
+               {0x20000: "Private", 0x40000: "Mapped", 0x1000000: "Image"}.get(raw["type"], "Unknown") if allocated else "Unknown")
+    if (region["readable"], region["writable"], region["executable"], region.get("copy_on_write"), region["kind"]) != derived:
+        raise ValueError("region attributes disagree with Win32 metadata")
+
+
+def _window_regions(meta, address, length):
+    result = {"regions": [], "region_query_errors": [], "region_metadata_complete": None}
+    query = meta.get("region_query")
+    if query is None:
+        return result
+    if address == NONE and length == 0:
+        result["region_metadata_complete"] = False
+        return result
+    end, covered = address + length, address
+    if end > NONE:
+        raise ValueError("window range overflow")
+    if length:
+        regions = meta["regions"]
+        first = bisect_right(regions, address, key=lambda r: int(r["base"], 16) + r["size"])
+        for index in range(first, len(regions)):
+            region = regions[index]
+            base = int(region["base"], 16)
+            if base >= end:
+                break
+            result["regions"].append(region)
+            if base <= covered:
+                covered = max(covered, min(end, base + region["size"]))
+        for error in query["errors"]:
+            start, high = int(error["start"], 16), int(error["end"], 16)
+            if start < end and high > address:
+                result["region_query_errors"].append(dict(error, start=f"0x{max(start, address):016X}", end=f"0x{min(high, end):016X}"))
+    result["region_metadata_complete"] = covered == end and not result["region_query_errors"]
+    return result
 
 
 class _WindowCursor:

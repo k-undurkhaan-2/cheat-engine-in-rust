@@ -55,7 +55,7 @@ impl SnapshotReader {
         if digest(&path)?.sha256 != reference.sha256 {
             return Err(invalid("frame metadata checksum mismatch"));
         }
-        let frame: SnapshotFrame = read_json(&path)?;
+        let mut frame: SnapshotFrame = read_json(&path)?;
         if frame.version != self.manifest.version
             || frame.index != index
             || frame.mode != self.manifest.request.mode
@@ -64,6 +64,16 @@ impl SnapshotReader {
             || frame.chunk_size > MAX_JSON as usize
         {
             return Err(invalid("invalid frame metadata"));
+        }
+        if frame.version < 3 {
+            frame.region_query = None;
+            frame.stats.region_metadata_complete = None;
+            for region in &mut frame.regions {
+                region.win32 = None;
+                if frame.version == 1 {
+                    region.copy_on_write = None;
+                }
+            }
         }
         Ok(frame)
     }
@@ -147,6 +157,7 @@ impl SnapshotReader {
             if frame.mode != SnapshotMode::ExactPool {
                 validate_blocks(&dir, &frame, cancel)?;
             }
+            self.verify_region_metadata(i as u64, &frame, cancel)?;
             if let Some(scan) = &frame.scan
                 && names.contains("discovery.bin")
             {
@@ -159,6 +170,67 @@ impl SnapshotReader {
                     return Err(invalid("discovery sample length mismatch"));
                 }
             }
+        }
+        Ok(())
+    }
+    fn verify_region_metadata(
+        &self,
+        index: u64,
+        frame: &SnapshotFrame,
+        cancel: &Cancellation,
+    ) -> Result<()> {
+        if frame.version < 3 {
+            return Ok(());
+        }
+        if frame.mode == SnapshotMode::ExactPool {
+            if frame.region_query.is_some() || frame.stats.region_metadata_complete.is_some() {
+                return Err(invalid("exact pools do not have region observations"));
+            }
+            return Ok(());
+        }
+        let query = frame
+            .region_query
+            .as_ref()
+            .ok_or_else(|| invalid("missing region query metadata"))?;
+        if query.started_us < frame.started_us || query.finished_us > frame.finished_us {
+            return Err(invalid("region query times outside frame"));
+        }
+        let regions: Vec<MemoryRegion> = frame.regions.iter().map(Into::into).collect();
+        let mut input = BufReader::new(File::open(
+            self.selection_directory(index)?.join("selection.bin"),
+        )?);
+        let mut unresolved = false;
+        let ranges = std::iter::from_fn(|| {
+            loop {
+                if let Err(error) = cancel.check() {
+                    return Some(Err(error));
+                }
+                match Selection::read(&mut input) {
+                    Ok(Some(row)) if row.address == NONE => unresolved = true,
+                    Ok(Some(row)) => {
+                        return Some(
+                            row.start
+                                .checked_add(row.length)
+                                .map(|end| RegionRange {
+                                    start: row.start,
+                                    end,
+                                })
+                                .ok_or_else(|| invalid("selection range overflow")),
+                        );
+                    }
+                    Ok(None) => return None,
+                    Err(error) => return Some(Err(error)),
+                }
+            }
+        });
+        validate_region_coverage(
+            &regions,
+            query,
+            ranges,
+            self.manifest.identity.pointer_width,
+        )?;
+        if frame.stats.region_metadata_complete != Some(query.errors.is_empty() && !unresolved) {
+            return Err(invalid("region metadata completeness mismatch"));
         }
         Ok(())
     }
@@ -203,6 +275,21 @@ impl SnapshotReader {
         DataCursor::new(&self.directory(index)?, self.frame(index)?.chunk_size)?
             .read(address, length)
     }
+    /// Return full observed regions and clipped query gaps intersecting this window.
+    /// Legacy/uncollected metadata has `region_metadata_complete: None`.
+    pub fn window_regions(&self, index: u64, address: u64, length: u64) -> Result<WindowRegions> {
+        let end = address
+            .checked_add(length)
+            .ok_or_else(|| invalid("window range overflow"))?;
+        if length != 0 {
+            RegionRange {
+                start: address,
+                end,
+            }
+            .validate(self.manifest.identity.pointer_width)?;
+        }
+        window_regions_in_frame(&self.frame(index)?, address, length)
+    }
     pub fn export(
         &self,
         index: u64,
@@ -213,16 +300,37 @@ impl SnapshotReader {
         if !["csv", "jsonl"].contains(&format) {
             return Err(invalid("export format must be csv or jsonl"));
         }
+        let frame = self.frame(index)?;
+        let with_regions = frame.version >= 3 && frame.mode != SnapshotMode::ExactPool;
         if format == "csv" {
-            writer.write_all(b"kind,key,address,value_type,value,bytes,valid,matches,window_start,window_length,source\n")?;
+            writer.write_all(b"kind,key,address,value_type,value,bytes,valid,matches,window_start,window_length,source")?;
+            if with_regions {
+                writer.write_all(b",regions,region_query_errors,region_metadata_complete")?;
+            }
+            writer.write_all(b"\n")?;
         }
         let mut count = 0;
         let mut emit = |kind: &str, s: SnapshotSample| -> Result<()> {
             cancel.check()?;
             count += 1;
+            let metadata = if with_regions {
+                Some(window_regions_in_frame(
+                    &frame,
+                    s.window_start,
+                    s.window_length,
+                )?)
+            } else {
+                None
+            };
             if format == "jsonl" {
                 let mut v = serde_json::to_value(&s).map_err(json_error)?;
                 v["kind"] = kind.into();
+                if let Some(metadata) = &metadata {
+                    let fields = serde_json::to_value(metadata).map_err(json_error)?;
+                    v.as_object_mut()
+                        .unwrap()
+                        .extend(fields.as_object().unwrap().clone());
+                }
                 serde_json::to_writer(&mut *writer, &v).map_err(json_error)?;
                 writer.write_all(b"\n")?;
             } else {
@@ -231,7 +339,7 @@ impl SnapshotReader {
                     .as_str()
                     .unwrap()
                     .to_string();
-                let cells = [
+                let mut cells = vec![
                     kind.to_string(),
                     s.key,
                     format!("0x{:016X}", s.address),
@@ -244,6 +352,16 @@ impl SnapshotReader {
                     s.window_length.to_string(),
                     serde_json::to_string(&s.source).map_err(json_error)?,
                 ];
+                if let Some(metadata) = &metadata {
+                    cells.push(serde_json::to_string(&metadata.regions).map_err(json_error)?);
+                    cells.push(
+                        serde_json::to_string(&metadata.region_query_errors).map_err(json_error)?,
+                    );
+                    cells.push(
+                        serde_json::to_string(&metadata.region_metadata_complete)
+                            .map_err(json_error)?,
+                    );
+                }
                 for (i, cell) in cells.iter().enumerate() {
                     if i > 0 {
                         writer.write_all(b",")?;
@@ -272,6 +390,56 @@ impl SnapshotReader {
         }
         Ok(count)
     }
+}
+
+fn window_regions_in_frame(
+    frame: &SnapshotFrame,
+    address: u64,
+    length: u64,
+) -> Result<WindowRegions> {
+    let mut result = WindowRegions {
+        regions: Vec::new(),
+        region_query_errors: Vec::new(),
+        region_metadata_complete: None,
+    };
+    let Some(query) = &frame.region_query else {
+        return Ok(result);
+    };
+    if address == NONE && length == 0 {
+        result.region_metadata_complete = Some(false);
+        return Ok(result);
+    }
+    let end = address
+        .checked_add(length)
+        .ok_or_else(|| invalid("window range overflow"))?;
+    let mut covered = address;
+    if length != 0 {
+        let first = frame
+            .regions
+            .partition_point(|r| r.base.saturating_add(r.size) <= address);
+        for region in frame.regions[first..].iter().take_while(|r| r.base < end) {
+            let high = region
+                .base
+                .checked_add(region.size)
+                .ok_or_else(|| invalid("region overflow"))?;
+            if region.base <= covered {
+                covered = covered.max(high.min(end));
+            }
+            result.regions.push(region.clone());
+        }
+        for error in query
+            .errors
+            .iter()
+            .filter(|e| e.start < end && e.end > address)
+        {
+            let mut error = error.clone();
+            error.start = error.start.max(address);
+            error.end = error.end.min(end);
+            result.region_query_errors.push(error);
+        }
+    }
+    result.region_metadata_complete = Some(covered == end && result.region_query_errors.is_empty());
+    Ok(result)
 }
 
 fn pool_meta(frame: &SnapshotFrame) -> Result<&ScanMetadata> {

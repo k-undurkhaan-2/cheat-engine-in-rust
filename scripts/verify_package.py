@@ -17,13 +17,13 @@ def verify_static(package):
     """Inspect package contents and PE imports without launching any executable."""
     root = Path(package).resolve()
     required = ["cer.exe", "cer-lua54.exe", "cer-script-host.exe", "cer-test-target.exe",
-                "cer_injected_host.dll", "docs/phase5.md", "docs/aa-compatibility.md",
+                "cer_injected_host.dll", "docs/phase5.md", "docs/phase6.md", "docs/aa-compatibility.md",
                 "licenses/AsmTK-LICENSE.md", "licenses/AsmJit-LICENSE.md", "licenses/assembler-provenance.md",
                 "examples/aa/code-cave.cea", "examples/aa/mixed.ct", "examples/aa/mixed.lua",
                 "sdk/cer.hpp", "docs/phase4.md", "docs/dll-calls.md",
                 "examples/dll/specs/add.json", "examples/dll/specs/buffers.json"]
     required += [f"examples/dll/bin/{name}.dll" for name in
-                 ("ordinary", "cer-v1", "cer-v2", "cer-v3", "dependency", "dependent")]
+                 ("ordinary", "cer-v1", "cer-v2", "cer-v3", "regions", "dependency", "dependent")]
     files = {}
     for name in required:
         data = (root / name).read_bytes()

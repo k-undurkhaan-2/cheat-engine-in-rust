@@ -53,6 +53,65 @@ impl Drop for CodePage {
         }
     }
 }
+// Controlled data-only virtual memory fixture for hosted phase 6 acceptance.
+struct RegionPages(*mut std::ffi::c_void);
+impl RegionPages {
+    fn new() -> Result<Self, Box<dyn std::error::Error>> {
+        use windows_sys::Win32::System::Memory::*;
+        let base = unsafe { VirtualAlloc(std::ptr::null(), 16384, MEM_RESERVE, PAGE_READWRITE) };
+        if base.is_null() {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let owned = Self(base);
+        for (i, protection) in [PAGE_READWRITE, PAGE_READONLY, PAGE_NOACCESS]
+            .into_iter()
+            .enumerate()
+        {
+            if unsafe {
+                VirtualAlloc(
+                    base.cast::<u8>().add(i * 4096).cast(),
+                    4096,
+                    MEM_COMMIT,
+                    protection,
+                )
+            }
+            .is_null()
+            {
+                return Err(std::io::Error::last_os_error().into());
+            }
+        }
+        unsafe {
+            base.cast::<u8>().add(32).write(123);
+        }
+        Ok(owned)
+    }
+    fn change(&self, decommit: bool) -> Result<(), Box<dyn std::error::Error>> {
+        use windows_sys::Win32::System::Memory::*;
+        let mut old = 0;
+        let ok = unsafe {
+            if decommit {
+                VirtualFree(self.0, 8192, MEM_DECOMMIT)
+            } else {
+                VirtualProtect(self.0, 4096, PAGE_READONLY, &mut old)
+            }
+        };
+        if ok == 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        Ok(())
+    }
+}
+impl Drop for RegionPages {
+    fn drop(&mut self) {
+        unsafe {
+            windows_sys::Win32::System::Memory::VirtualFree(
+                self.0,
+                0,
+                windows_sys::Win32::System::Memory::MEM_RELEASE,
+            );
+        }
+    }
+}
 use std::{
     io::{BufRead, Write},
     ptr::{read_volatile, write_volatile},
@@ -70,6 +129,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .iter()
         .any(|s| s == "--aa-fixture")
         .then(CodePage::new)
+        .transpose()?;
+    let mut region_pages = args
+        .iter()
+        .any(|s| s == "--region-fixture")
+        .then(RegionPages::new)
         .transpose()?;
     let size = args
         .iter()
@@ -110,6 +174,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let info = json!({"pid":std::process::id(),"pointer_width":std::mem::size_of::<usize>(),"base":base as u64,"size":size,"value":base as u64,"double":unsafe{base.add(8)} as u64,"string":unsafe{base.add(32)} as u64,"wide_string":unsafe{base.add(64)} as u64,"pattern":unsafe{base.add(127)} as u64,"pointer_base":(&*root as *const usize) as u64,"module_pointer_base":(&MODULE_POINTER_ROOT as *const AtomicUsize) as u64});
     let mut info = info;
     info["code"] = json!(code.as_ref().map(|p| p.0 as u64));
+    info["region_base"] = json!(region_pages.as_ref().map(|p| p.0 as u64));
+    info["region_size"] = json!(16384);
     println!("{info}");
     std::io::stdout().flush()?;
     for line in std::io::stdin().lock().lines() {
@@ -122,6 +188,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Some(code) => json!({"return":code.execute()}),
                 None => json!({"error":"AA fixture was not enabled"}),
             },
+            "region-protect" | "region-decommit" => {
+                region_pages
+                    .as_ref()
+                    .ok_or("region fixture is not active")?
+                    .change(line == "region-decommit")?;
+                json!({"ok": true})
+            }
+            "region-release" => {
+                region_pages.take();
+                json!({"ok": true})
+            }
             "get" => {
                 let value = unsafe { read_volatile(base.cast::<i32>()) };
                 json!({"value":value})

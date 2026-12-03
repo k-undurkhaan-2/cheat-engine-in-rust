@@ -50,6 +50,7 @@ try {
         Build-Dll cer-fail cer_fail.cpp
         Build-Dll cer-wait cer_wait.cpp
         Build-Dll cer-log cer_log.cpp
+        Build-Dll regions regions.cpp
         Build-Dll probe probe.cpp
         Build-Dll dependency dependency.cpp
         Build-Dll dependent dependent.cpp @('dependency.lib')

@@ -191,6 +191,12 @@ enable/disable behavior after registering `fixture_value` in the attached sessio
 
 See [snapshot usage](docs/snapshots.md), the [versioned format](docs/snapshot-format.md),
 and [snapshot measurements](docs/snapshot-benchmark.md) for the phase-2 workflow.
+
+[Phase 6](docs/phase6.md) adds full region boundaries, raw Win32 memory attributes
+and explicit field validity to new V3 window snapshots, plus a read-only CER V3
+`regions-query` operation. Fixed captures refresh metadata each frame; region
+query gaps and unreadable sample bytes are reported separately. Rust/Python
+readers retain V1/V2 reading and append compatibility.
 Run `python scripts/verify_snapshot_python.py` with Python 3.11+ after the Rust
 build to compare both readers against controlled x64/x86 targets.
 

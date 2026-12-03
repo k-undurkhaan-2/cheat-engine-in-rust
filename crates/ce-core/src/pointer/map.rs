@@ -201,6 +201,7 @@ impl PointerMap {
                 executable: r.executable,
                 copy_on_write: r.copy_on_write,
                 kind: r.kind,
+                win32: r.win32,
             })
             .collect();
         let info = PointerMapInfo {
@@ -219,7 +220,9 @@ impl PointerMap {
             requested_bytes: 0,
             readable_bytes: 0,
             pointers: 0,
-            complete: f.stats.capture_complete && f.stats.discovery_complete,
+            complete: f.stats.capture_complete
+                && f.stats.discovery_complete
+                && f.stats.region_metadata_complete != Some(false),
             file_bytes: 0,
             peak_file_bytes: 0,
             files: Vec::new(),

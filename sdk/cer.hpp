@@ -77,6 +77,18 @@ inline std::string control(const CeApiV3& api,const std::string& request) {
         check(api.response_close(api.base.base.context,result.handle)); return text;
     } catch(...) { api.response_close(api.base.base.context,result.handle); throw; }
 }
+struct RegionRange { std::uint64_t start,end; };
+// The JSON response includes complete, full region boundaries, raw fields and query gaps.
+// A successful control call may return complete=false; callers must inspect the response.
+inline std::string query_regions(const CeApiV3& api,const std::vector<RegionRange>& ranges) {
+    std::string request="{\"operation\":\"regions-query\",\"ranges\":[";
+    for(std::size_t i=0;i<ranges.size();++i) {
+        if(i) request+=',';
+        request+="{\"start\":"+std::to_string(ranges[i].start)+",\"end\":"+std::to_string(ranges[i].end)+"}";
+        if(request.size()>16*1024*1024) throw std::runtime_error("oversized region query request");
+    }
+    return control(api,request+"]}");
+}
 struct RawScanPage { std::vector<std::uint64_t> addresses; std::vector<std::uint8_t> values; std::uint32_t width,value_type; };
 inline RawScanPage raw_scan_page(const CeApiV3& api,std::uint64_t handle,std::uint64_t offset,std::uint64_t count,std::uint32_t width) {
     if(!width || count>100000 || count>64*1024*1024/width) throw std::runtime_error("invalid raw page size");

@@ -51,6 +51,9 @@ pub struct CeApiV3 {
 #[derive(Deserialize)]
 #[serde(tag = "operation", rename_all = "kebab-case", deny_unknown_fields)]
 enum Control {
+    RegionsQuery {
+        ranges: Vec<RegionRange>,
+    },
     ScanBegin {
         value_type: ValueType,
         query: ScanQuery,
@@ -73,6 +76,12 @@ enum Control {
 }
 fn execute(s: &State, request: Control) -> Result<Value> {
     match request {
+        Control::RegionsQuery { ranges } => serde_json::to_value(query_regions(
+            s.context.memory.as_ref(),
+            ranges,
+            &s.context.cancel,
+        )?)
+        .map_err(|e| invalid(e.to_string())),
         Control::ScanBegin {
             value_type,
             query,
@@ -260,5 +269,127 @@ pub(super) unsafe extern "C" fn scan_raw_page(
             };
             Ok(rows.len() as u64)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, atomic::AtomicUsize};
+    struct Memory(AtomicUsize);
+    impl MemoryAccess for Memory {
+        fn pid(&self) -> u32 {
+            1
+        }
+        fn pointer_width(&self) -> usize {
+            8
+        }
+        fn is_alive(&self) -> bool {
+            true
+        }
+        fn regions(&self) -> Result<Vec<MemoryRegion>> {
+            unreachable!()
+        }
+        fn modules(&self) -> Result<Vec<ModuleInfo>> {
+            unreachable!()
+        }
+        fn read_into(&self, _: u64, _: &mut [u8]) -> Result<usize> {
+            panic!("read-only metadata must not read payload")
+        }
+        fn write(&self, _: u64, _: &[u8]) -> Result<usize> {
+            panic!("read-only metadata must not write")
+        }
+        fn query_region(&self, address: u64) -> Result<MemoryRegion> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            if address == 4096 {
+                return Err(Error::Memory {
+                    operation: "query",
+                    address,
+                    code: 5,
+                    transferred: 0,
+                });
+            }
+            Ok(MemoryRegion::from_win32(
+                0,
+                4096,
+                Win32RegionMetadata {
+                    state: 0x10000,
+                    protect: 123,
+                    r#type: 456,
+                    allocation_base: 789,
+                    allocation_protect: 12,
+                    valid_fields: 0,
+                },
+            ))
+        }
+    }
+    #[test]
+    fn region_control_preserves_abi_and_reads_response_without_replaying_queries() {
+        assert_eq!(
+            (
+                std::mem::size_of::<CeApiV1>(),
+                std::mem::size_of::<CeApiV2>(),
+                std::mem::size_of::<CeApiV3>()
+            ),
+            (112, 120, 152)
+        );
+        let memory = Arc::new(Memory(AtomicUsize::new(0)));
+        let mut state = State {
+            context: ScriptContext::new(memory.clone()),
+            scans: Mutex::default(),
+            responses: Mutex::default(),
+            next: AtomicU64::new(1),
+        };
+        let context = (&mut state as *mut State).cast();
+        let request = br#"{"operation":"regions-query","ranges":[{"start":"0xFF0","end":4100}]}"#;
+        let spec = CeControlSpec {
+            struct_size: std::mem::size_of::<CeControlSpec>() as u32,
+            request_version: 1,
+            request_json: request.as_ptr(),
+            request_length: request.len() as u64,
+        };
+        let mut output = CeControlResult {
+            struct_size: std::mem::size_of::<CeControlResult>() as u32,
+            ..Default::default()
+        };
+        unsafe {
+            assert_eq!(control(context, &spec, &mut output).code, 0);
+            let mut bytes = vec![0; output.length as usize];
+            let split = bytes.len() / 2;
+            assert_eq!(
+                response_read(context, output.handle, 0, bytes.as_mut_ptr(), split as u64).code,
+                0
+            );
+            assert_eq!(
+                response_read(
+                    context,
+                    output.handle,
+                    split as u64,
+                    bytes[split..].as_mut_ptr(),
+                    (bytes.len() - split) as u64
+                )
+                .code,
+                0
+            );
+            let value: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(value["complete"], false);
+            assert_eq!(value["errors"][0]["win32_code"], 5);
+            assert_eq!(value["regions"][0]["win32"]["valid_fields"], 1);
+            assert_eq!(memory.0.load(Ordering::Relaxed), 2);
+            assert_eq!(response_close(context, output.handle).code, 0);
+            assert_ne!(
+                response_read(
+                    context,
+                    output.handle,
+                    0,
+                    bytes.as_mut_ptr(),
+                    bytes.len() as u64
+                )
+                .code,
+                0
+            );
+            state.context.cancel.cancel();
+            assert_eq!(control(context, &spec, &mut output).code, 2);
+        }
     }
 }

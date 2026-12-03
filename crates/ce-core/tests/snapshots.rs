@@ -1,78 +1,105 @@
 use ce_core::*;
 
 #[test]
-fn v1_series_remains_readable_and_appendable_without_new_semantics() {
-    use sha2::{Digest, Sha256};
-    let temp = tempfile::tempdir().unwrap();
-    let memory = Memory::new(8);
-    let ctx = ScriptContext::new(memory);
-    let mut request = SnapshotRequest::new(
-        temp.path().join("legacy.cersnap"),
-        SnapshotMode::MemoryRegions,
-        SnapshotSource::Regions {
-            options: ScanOptions {
-                start: 0x1000,
-                end: 0x3000,
-                ..Default::default()
+fn legacy_series_remain_readable_and_appendable_without_new_semantics() {
+    for version in [1, 2] {
+        use sha2::{Digest, Sha256};
+        let temp = tempfile::tempdir().unwrap();
+        let memory = Memory::new(8);
+        let ctx = ScriptContext::new(memory);
+        let mut request = SnapshotRequest::new(
+            temp.path().join("legacy.cersnap"),
+            SnapshotMode::MemoryRegions,
+            SnapshotSource::Regions {
+                options: ScanOptions {
+                    start: 0x1000,
+                    end: 0x3000,
+                    ..Default::default()
+                },
             },
-        },
-    );
-    capture_snapshot(&ctx, &request, None, &SnapshotProgress::default()).unwrap();
-    let manifest_path = request.output.join("manifest.json");
-    let mut manifest: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
-    let frame_path = request
-        .output
-        .join(manifest["frames"][0]["directory"].as_str().unwrap())
-        .join("frame.json");
-    let mut frame: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&frame_path).unwrap()).unwrap();
-    manifest["version"] = 1.into();
-    frame["version"] = 1.into();
-    for region in frame["regions"].as_array_mut().unwrap() {
-        region.as_object_mut().unwrap().remove("copy_on_write");
-    }
-    let bytes = serde_json::to_vec_pretty(&frame).unwrap();
-    manifest["frames"][0]["sha256"] = format!("{:x}", Sha256::digest(&bytes)).into();
-    std::fs::write(frame_path, bytes).unwrap();
-    std::fs::write(
-        &manifest_path,
-        serde_json::to_vec_pretty(&manifest).unwrap(),
-    )
-    .unwrap();
-    let legacy = SnapshotReader::open(&request.output).unwrap();
-    legacy.verify().unwrap();
-    assert!(
-        legacy
-            .frame(0)
+        );
+        capture_snapshot(&ctx, &request, None, &SnapshotProgress::default()).unwrap();
+        let manifest_path = request.output.join("manifest.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+        let frame_path = request
+            .output
+            .join(manifest["frames"][0]["directory"].as_str().unwrap())
+            .join("frame.json");
+        let mut frame: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&frame_path).unwrap()).unwrap();
+        manifest["version"] = version.into();
+        frame["version"] = version.into();
+        frame.as_object_mut().unwrap().remove("region_query");
+        frame["stats"]
+            .as_object_mut()
             .unwrap()
-            .regions
-            .iter()
-            .all(|r| r.copy_on_write.is_none())
-    );
-    request.append = true;
-    capture_snapshot(&ctx, &request, None, &SnapshotProgress::default()).unwrap();
-    let appended = SnapshotReader::open(&request.output).unwrap();
-    appended.verify().unwrap();
-    assert_eq!(appended.frame(1).unwrap().version, 1);
-    if let SnapshotSource::Regions { options } = &mut request.source {
-        options.copy_on_write = Some(false);
+            .remove("region_metadata_complete");
+        for region in frame["regions"].as_array_mut().unwrap() {
+            region.as_object_mut().unwrap().remove("win32");
+            if version == 1 {
+                region.as_object_mut().unwrap().remove("copy_on_write");
+            }
+        }
+        let bytes = serde_json::to_vec_pretty(&frame).unwrap();
+        manifest["frames"][0]["sha256"] = format!("{:x}", Sha256::digest(&bytes)).into();
+        std::fs::write(frame_path, bytes).unwrap();
+        std::fs::write(
+            &manifest_path,
+            serde_json::to_vec_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+        let legacy = SnapshotReader::open(&request.output).unwrap();
+        legacy.verify().unwrap();
+        assert!(
+            legacy
+                .frame(0)
+                .unwrap()
+                .regions
+                .iter()
+                .all(|r| r.win32.is_none() && (version != 1 || r.copy_on_write.is_none()))
+        );
+        request.append = true;
+        capture_snapshot(&ctx, &request, None, &SnapshotProgress::default()).unwrap();
+        let appended = SnapshotReader::open(&request.output).unwrap();
+        appended.verify().unwrap();
+        assert_eq!(appended.frame(1).unwrap().version, version);
+        assert!(appended.frame(1).unwrap().region_query.is_none());
+        assert!(
+            appended
+                .frame(1)
+                .unwrap()
+                .stats
+                .region_metadata_complete
+                .is_none()
+        );
+        assert_eq!(
+            appended
+                .window_regions(1, 0x1000, 4)
+                .unwrap()
+                .region_metadata_complete,
+            None
+        );
+        if let SnapshotSource::Regions { options } = &mut request.source {
+            options.copy_on_write = Some(false);
+        }
+        assert!(capture_snapshot(&ctx, &request, None, &SnapshotProgress::default()).is_err());
+        assert_eq!(
+            SnapshotReader::open(&request.output)
+                .unwrap()
+                .manifest
+                .frames
+                .len(),
+            2
+        );
     }
-    assert!(capture_snapshot(&ctx, &request, None, &SnapshotProgress::default()).is_err());
-    assert_eq!(
-        SnapshotReader::open(&request.output)
-            .unwrap()
-            .manifest
-            .frames
-            .len(),
-        2
-    );
 }
+
 use std::{
     path::Path,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
     },
 };
 
@@ -86,6 +113,9 @@ struct Memory {
     change_after_read: AtomicBool,
     cancel: Mutex<Option<Cancellation>>,
     region_size: AtomicUsize,
+    region_protect: AtomicU32,
+    region_state: AtomicU32,
+    query_fail_at: AtomicU64,
 }
 impl Memory {
     fn new(width: usize) -> Arc<Self> {
@@ -104,6 +134,9 @@ impl Memory {
             change_after_read: AtomicBool::new(false),
             cancel: Mutex::new(None),
             region_size: AtomicUsize::new(size),
+            region_protect: AtomicU32::new(4),
+            region_state: AtomicU32::new(0x1000),
+            query_fail_at: AtomicU64::new(u64::MAX),
         })
     }
     fn move_value(&self) {
@@ -132,16 +165,42 @@ impl MemoryAccess for Memory {
             size: self.data.lock().unwrap().len() as u64,
         }])
     }
+    fn query_region(&self, address: u64) -> Result<MemoryRegion> {
+        if address == self.query_fail_at.load(Ordering::Relaxed) {
+            return Err(Error::Memory {
+                operation: "query",
+                address,
+                code: 5,
+                transferred: 0,
+            });
+        }
+        let end = 0x1000 + self.region_size.load(Ordering::Relaxed) as u64;
+        let (base, size, state) = if address < 0x1000 {
+            (0, 0x1000, 0x10000)
+        } else if address < end {
+            (
+                0x1000,
+                end - 0x1000,
+                self.region_state.load(Ordering::Relaxed),
+            )
+        } else {
+            (end, (1_u64 << 32) - end, 0x10000)
+        };
+        Ok(MemoryRegion::from_win32(
+            base,
+            size,
+            Win32RegionMetadata {
+                state,
+                protect: self.region_protect.load(Ordering::Relaxed),
+                r#type: 0x20000,
+                allocation_base: 0x1000,
+                allocation_protect: 4,
+                valid_fields: 0,
+            },
+        ))
+    }
     fn regions(&self) -> Result<Vec<MemoryRegion>> {
-        Ok(vec![MemoryRegion {
-            copy_on_write: Some(false),
-            base: 0x1000,
-            size: self.region_size.load(Ordering::Relaxed) as u64,
-            readable: true,
-            writable: true,
-            executable: false,
-            kind: RegionKind::Private,
-        }])
+        Ok(vec![self.query_region(0x1000)?])
     }
     fn read_into(&self, address: u64, buffer: &mut [u8]) -> Result<usize> {
         self.reads.fetch_add(1, Ordering::Relaxed);
@@ -947,4 +1006,138 @@ fn region_diff_aligns_common_bytes_across_different_block_boundaries() {
     assert_eq!(stats.changed, 2049);
     assert_eq!(stats.added + stats.removed, 0);
     assert!(String::from_utf8(events).unwrap().contains("validity"));
+}
+
+#[test]
+fn window_metadata_handles_unresolved_and_empty_wow64_ranges() {
+    let temp = tempfile::tempdir().unwrap();
+    let ctx = ScriptContext::new(Memory::new(4));
+    let request = request(
+        &temp.path().join("metadata"),
+        SnapshotMode::CandidateWindows,
+        SamplingMode::Fixed,
+    );
+    capture(&ctx, &request);
+    let reader = SnapshotReader::open(&request.output).unwrap();
+    reader.verify().unwrap();
+    let unresolved = reader.window_regions(0, u64::MAX, 0).unwrap();
+    assert_eq!(unresolved.region_metadata_complete, Some(false));
+    assert!(unresolved.regions.is_empty());
+    assert!(unresolved.region_query_errors.is_empty());
+    assert_eq!(
+        reader
+            .window_regions(0, 1 << 32, 0)
+            .unwrap()
+            .region_metadata_complete,
+        Some(true)
+    );
+    assert!(reader.window_regions(0, u64::MAX, 1).is_err());
+    assert!(reader.window_regions(0, 1 << 32, 1).is_err());
+}
+
+#[test]
+fn v3_fixed_windows_refresh_region_metadata_and_export_full_bounds() {
+    let temp = tempfile::tempdir().unwrap();
+    let memory = Memory::new(8);
+    let ctx = ScriptContext::new(memory.clone());
+    let mut r = request(
+        &temp.path().join("metadata"),
+        SnapshotMode::CandidateWindows,
+        SamplingMode::Fixed,
+    );
+    assert!(capture(&ctx, &r).complete);
+    let reader = SnapshotReader::open(&r.output).unwrap();
+    assert_eq!(reader.manifest.version, 3);
+    let first = reader.window_regions(0, 0x1040, 4).unwrap();
+    assert_eq!(first.region_metadata_complete, Some(true));
+    assert_eq!(
+        (first.regions[0].base, first.regions[0].size),
+        (0x1000, 8192)
+    );
+    memory.region_protect.store(2, Ordering::Relaxed);
+    r.append = true;
+    assert!(capture(&ctx, &r).complete);
+    memory.region_state.store(0x2000, Ordering::Relaxed);
+    assert!(capture(&ctx, &r).complete);
+    memory.region_state.store(0x10000, Ordering::Relaxed);
+    assert!(capture(&ctx, &r).complete);
+    let reader = SnapshotReader::open(&r.output).unwrap();
+    reader.verify().unwrap();
+    for (i, state, mask) in [
+        (0, 0x1000, 31),
+        (1, 0x1000, 31),
+        (2, 0x2000, 29),
+        (3, 0x10000, 1),
+    ] {
+        let frame = reader.frame(i).unwrap();
+        let raw = frame.regions[0].win32.unwrap();
+        assert_eq!((raw.state, raw.valid_fields), (state, mask));
+        assert_eq!(raw.protect, if i == 0 { 4 } else { 2 });
+        assert!(frame.region_query.unwrap().errors.is_empty());
+    }
+    let mut jsonl = Vec::new();
+    reader
+        .export(1, "jsonl", &mut jsonl, &Cancellation::default())
+        .unwrap();
+    let row: serde_json::Value =
+        serde_json::from_str(std::str::from_utf8(&jsonl).unwrap().lines().next().unwrap()).unwrap();
+    assert_eq!(row["regions"][0]["base"], "0x0000000000001000");
+    assert_eq!(row["regions"][0]["win32"]["protect"], 2);
+    assert_eq!(row["region_metadata_complete"], true);
+    let mut csv = Vec::new();
+    reader
+        .export(1, "csv", &mut csv, &Cancellation::default())
+        .unwrap();
+    assert!(
+        String::from_utf8(csv)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap()
+            .ends_with("regions,region_query_errors,region_metadata_complete")
+    );
+}
+
+#[test]
+fn v3_query_failure_keeps_bytes_and_publishes_explicit_gaps() {
+    let temp = tempfile::tempdir().unwrap();
+    let memory = Memory::new(8);
+    memory.region_size.store(4096, Ordering::Relaxed);
+    memory.query_fail_at.store(0x2000, Ordering::Relaxed);
+    let ctx = ScriptContext::new(memory);
+    let file = temp.path().join("addresses.jsonl");
+    std::fs::write(
+        &file,
+        r#"{"address":"1FFE","value_type":"u64"}
+"#,
+    )
+    .unwrap();
+    let mut r = request(
+        &temp.path().join("partial"),
+        SnapshotMode::CandidateWindows,
+        SamplingMode::Fixed,
+    );
+    r.source = SnapshotSource::Addresses { path: file };
+    r.before = Some(0);
+    r.after = Some(0);
+    let report = capture(&ctx, &r);
+    assert!(!report.complete);
+    assert!(report.last.capture_complete);
+    assert_eq!(report.last.region_metadata_complete, Some(false));
+    let reader = SnapshotReader::open(&r.output).unwrap();
+    reader.verify().unwrap();
+    let result = reader.window_regions(0, 0x1ffe, 8).unwrap();
+    assert_eq!(result.regions.len(), 1);
+    assert_eq!(result.regions[0].size, 4096);
+    assert_eq!(result.region_query_errors[0].start, 0x2000);
+    assert_eq!(result.region_query_errors[0].end, 0x2006);
+    assert_eq!(result.region_query_errors[0].win32_code, Some(5));
+    assert_eq!(
+        reader
+            .window_regions(0, 0x1ffe, 2)
+            .unwrap()
+            .region_metadata_complete,
+        Some(true)
+    );
+    assert!(samples(&reader, 0)[0].value.is_some());
 }

@@ -341,6 +341,7 @@ impl MemoryAccess for Mock {
             writable: true,
             executable: false,
             kind: RegionKind::Private,
+            win32: None,
         }])
     }
     fn read_into(&self, address: u64, buffer: &mut [u8]) -> Result<usize> {
