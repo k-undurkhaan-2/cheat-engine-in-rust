@@ -17,6 +17,31 @@ management. See [phase 5 usage and recovery](docs/phase5.md), the
 [AA compatibility list](docs/aa-compatibility.md), and the
 [recorded acceptance results](#phase-5-validation).
 
+## Release candidate 0.5.0-rc.1
+
+The first pre-release is being prepared as `0.5.0-rc.1`, covering the completed
+Phase 1-5 feature set. The intended distribution is one Windows x64 portable
+package with both Lua runtimes, both native hosts, the controlled test target,
+SDK, precompiled DLL examples, Lua/CT/AA examples, and documentation. Keep the
+companion executables and injected host beside `cer.exe`.
+
+The x64 controller supports x86 and x64 memory targets and the documented AA
+subset; target-resident DLL execution requires native x64. This candidate does
+not include an x86 controller or injected host. See [scope](#scope) for the
+remaining compatibility limits.
+
+Windows 10/11 x64 are the intended desktop platforms. The recorded hosted
+acceptance used Windows Server 2025; it is not a separate clean-install test of
+each desktop OS. Precompiled DLL calls and AA require no external compiler;
+`cpp` source compilation requires the Build Tools, and the packaged executables
+require the x64 Visual C++ v14 runtime. The Python snapshot tools require Python
+3.11 or newer.
+
+Binary publication remains pending completion of the third-party notice bundle,
+versioned archives and checksums, and validation of the release-version binaries.
+The [acceptance results below](#phase-5-validation) identify the previously
+validated implementation revision; they do not certify newly versioned binaries.
+
 ## Build and verify
 
 Requirements: Windows 10/11 x64 and Visual Studio 2022 C++ x64/x86 Build Tools with
@@ -60,8 +85,8 @@ precompiled DLL calls or AA scripts; see
 
 The dual-runtime package includes `cer.exe` (5.3), `cer-lua54.exe` (5.4),
 `cer-script-host.exe`, `cer_injected_host.dll`, the controlled test target, SDK,
-precompiled DLLs, AA/CT/Lua examples, documentation and AsmTK/AsmJit license
-notices. `cer --lua-version 5.4 --pid <PID>` chooses 5.4 before attaching.
+precompiled DLLs, AA/CT/Lua examples, documentation, the project MIT license and
+AsmTK/AsmJit license notices. `cer --lua-version 5.4 --pid <PID>` chooses 5.4 before attaching.
 `cer --json runtime` reports the active backend. Keep both Lua executables
 together; a missing or mismatched companion is an explicit error.
 See [phase 3 usage and contracts](docs/phase3.md) for scan, pointer and snapshot workflows.
@@ -297,16 +322,21 @@ prevents silently discarding the session. See the
 
 ## Phase 5 validation
 
-The implementation at
-[`680f4eb`](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/commit/680f4ebb1d76ecf3e46901702306670098bc2fea)
-passed [branch CI run 46893572792](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/46893572792)
-and [PR CI run 46893584553](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/46893584553).
-These are recorded acceptance results for that implementation revision; later
-branch checks are available in the [Windows workflow](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/workflows/windows.yml).
+The merged Phase 5 implementation at
+[`fb7d869`](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/commit/fb7d869ec64241a410ae536ada82b8c6353099c4)
+passed [master CI run 46934774963](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/46934774963).
+[PR CI run 46902150378](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/46902150378)
+also passed, including the scan comparison. Its tested merge commit
+[`98fb3c0`](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/commit/98fb3c0a990eef449bc6669f7fbdb7b874cbc8ed)
+has the same source tree as `fb7d869`
+(`b1c7a0b214a2be2c65507af1317bdc242ece912e`).
+These results predate the `0.5.0-rc.1` version and license metadata update.
+Candidate checks are available in the
+[Windows workflow](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/workflows/windows.yml).
 
 | Acceptance group | Recorded result |
 | --- | --- |
-| Workspace tests | 113 passed per Lua backend; 12 native tests run separately below. |
+| Workspace tests | 116 passed per Lua backend; 12 native tests run separately below. |
 | Phase 4 DLL regression | 4 passed per backend. |
 | Phase 5 native acceptance | 8 passed per backend, including persistent DLL state, x64 injected CER/C calls, cancellation/disconnect handling, executed x86/x64 code caves, mixed Lua/ASM, CT activation and CLI cleanup. |
 | Controlled x64 probe | All 5 success/failure/timeout/target-exit scenarios passed. |
@@ -329,3 +359,11 @@ compatibility, x86 injection hosts, debugger/driver features and CER ABI V4.
 AA `loadlibrary`, `createthread`, `globalalloc`, C blocks and debugger controls
 are explicitly unsupported. Native x64 target execution and the documented
 x86/x64 AA subset are implemented.
+
+## License
+
+Project-owned code is licensed under the [MIT License](LICENSE).
+Third-party components retain their own licenses. The vendored assembler
+revisions and license locations are listed in the
+[assembler provenance](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/blob/master/vendor/README.md).
+Portable packages include the AsmTK and AsmJit notices under `licenses/`.
