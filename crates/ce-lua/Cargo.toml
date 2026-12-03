@@ -2,6 +2,7 @@
 name = "ce-lua"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [features]
 default = ["lua53"]
