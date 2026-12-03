@@ -103,7 +103,8 @@ class Dataset:
     def window_regions(self, frame, address, length):
         """Return full regions, clipped query gaps, and nullable metadata completeness."""
         limit = (1 << 32) if self.manifest["identity"]["pointer_width"] == 4 else NONE
-        if address < 0 or length < 0 or address + length > limit:
+        if (address < 0 or length < 0 or address + length > NONE
+                or length != 0 and address + length > limit):
             raise ValueError("window range overflow")
         return _window_regions(self.frame(frame), address, length)
 

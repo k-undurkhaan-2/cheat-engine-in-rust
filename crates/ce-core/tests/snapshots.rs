@@ -1009,6 +1009,33 @@ fn region_diff_aligns_common_bytes_across_different_block_boundaries() {
 }
 
 #[test]
+fn window_metadata_handles_unresolved_and_empty_wow64_ranges() {
+    let temp = tempfile::tempdir().unwrap();
+    let ctx = ScriptContext::new(Memory::new(4));
+    let request = request(
+        &temp.path().join("metadata"),
+        SnapshotMode::CandidateWindows,
+        SamplingMode::Fixed,
+    );
+    capture(&ctx, &request);
+    let reader = SnapshotReader::open(&request.output).unwrap();
+    reader.verify().unwrap();
+    let unresolved = reader.window_regions(0, u64::MAX, 0).unwrap();
+    assert_eq!(unresolved.region_metadata_complete, Some(false));
+    assert!(unresolved.regions.is_empty());
+    assert!(unresolved.region_query_errors.is_empty());
+    assert_eq!(
+        reader
+            .window_regions(0, 1 << 32, 0)
+            .unwrap()
+            .region_metadata_complete,
+        Some(true)
+    );
+    assert!(reader.window_regions(0, u64::MAX, 1).is_err());
+    assert!(reader.window_regions(0, 1 << 32, 1).is_err());
+}
+
+#[test]
 fn v3_fixed_windows_refresh_region_metadata_and_export_full_bounds() {
     let temp = tempfile::tempdir().unwrap();
     let memory = Memory::new(8);

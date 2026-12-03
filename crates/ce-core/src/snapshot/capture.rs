@@ -344,6 +344,9 @@ fn capture_region_metadata(
     let mut unresolved = false;
     let ranges = std::iter::from_fn(|| {
         loop {
+            if let Err(error) = ctx.cancel.check() {
+                return Some(Err(error));
+            }
             match Selection::read(&mut input) {
                 Ok(Some(row)) if row.address == NONE => unresolved = true,
                 Ok(Some(row)) => {

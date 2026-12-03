@@ -30,6 +30,7 @@ struct Memory {
     calls: Mutex<Vec<u64>>,
     fail: Option<u64>,
     cancel: Option<Cancellation>,
+    exit_at: Option<u64>,
     alive: AtomicBool,
     width: usize,
     unsupported: bool,
@@ -47,6 +48,7 @@ impl Memory {
             calls: Mutex::default(),
             fail: None,
             cancel: None,
+            exit_at: None,
             alive: AtomicBool::new(true),
             width: 8,
             unsupported: false,
@@ -82,6 +84,9 @@ impl MemoryAccess for Memory {
         }
         if let Some(cancel) = &self.cancel {
             cancel.cancel();
+        }
+        if self.exit_at == Some(address) {
+            self.alive.store(false, Ordering::Relaxed);
         }
         if self.fail == Some(address) {
             return Err(Error::Memory {
@@ -239,6 +244,24 @@ fn failure_retains_observations_and_marks_only_selected_suffixes() {
 }
 
 #[test]
+fn adjacent_regions_from_distinct_allocations_stay_separate() {
+    let mut memory = Memory::new();
+    memory.rows[2] = region(0x3000, 0x1000, 0x1000, 4, 0x20000, 0x3000);
+    let result = query_regions(
+        &memory,
+        vec![range(0x2ff0, 0x3010)],
+        &Cancellation::default(),
+    )
+    .unwrap();
+    assert!(result.complete);
+    assert_eq!(result.regions.len(), 2);
+    assert_eq!(result.regions[0].win32.unwrap().allocation_base, 0x1000);
+    assert_eq!(result.regions[1].win32.unwrap().allocation_base, 0x3000);
+    assert_eq!(result.regions[0].size, 0x2000);
+    assert_eq!(result.regions[1].size, 0x1000);
+}
+
+#[test]
 fn invalid_inputs_cancellation_and_exit_do_not_return_partial_success() {
     let memory = Memory::new();
     for ranges in [vec![range(2, 1)], vec![range(1, 1)]] {
@@ -262,6 +285,17 @@ fn invalid_inputs_cancellation_and_exit_do_not_return_partial_success() {
         query_regions(&memory, vec![], &Cancellation::default()),
         Err(Error::ProcessExited)
     ));
+    let mut memory = Memory::new();
+    memory.exit_at = Some(0x3000);
+    assert!(matches!(
+        query_regions(
+            &memory,
+            vec![range(0x2000, 0x4000)],
+            &Cancellation::default()
+        ),
+        Err(Error::ProcessExited)
+    ));
+    assert_eq!(*memory.calls.lock().unwrap(), vec![0, 0x1000, 0x3000]);
 }
 
 #[test]

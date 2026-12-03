@@ -99,6 +99,20 @@ class Regions(unittest.TestCase):
             self.assertNotIn("regions", next(dataset.iter_samples(0)))
             self.rust(True)
 
+    def test_unresolved_and_empty_wow64_windows(self):
+        self.manifest["identity"]["pointer_width"] = 4
+        dataset = self.publish()
+        dataset.verify()
+        result = dataset.window_regions(0, NONE, 0)
+        self.assertFalse(result["region_metadata_complete"])
+        self.assertEqual(result["regions"], [])
+        self.assertEqual(result["region_query_errors"], [])
+        self.assertTrue(dataset.window_regions(0, 1 << 32, 0)["region_metadata_complete"])
+        for address, length in ((NONE, 1), (1 << 32, 1), (-1, 0), (0, -1), (NONE + 1, 0)):
+            with self.subTest(address=address, length=length), self.assertRaises(ValueError):
+                dataset.window_regions(0, address, length)
+        self.rust(True)
+
     def test_structural_corruption_is_rejected_after_rehash(self):
         original = copy.deepcopy(self.meta)
         mutations = [lambda m: m["regions"][0]["win32"].update(valid_fields=1),
