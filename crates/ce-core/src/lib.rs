@@ -1,6 +1,7 @@
 pub mod address;
 pub mod memory;
 pub mod pointer;
+pub mod regions;
 pub mod runtime;
 pub mod scan;
 mod scan_float;
@@ -14,6 +15,7 @@ pub mod windows;
 pub use address::{AddressExpr, Symbols};
 pub use memory::*;
 pub use pointer::*;
+pub use regions::*;
 pub use runtime::*;
 pub use scan::*;
 pub use snapshot::*;

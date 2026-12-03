@@ -83,6 +83,7 @@ impl MemoryAccess for Memory {
                 executable: true,
                 copy_on_write: None,
                 kind: RegionKind::Private,
+                win32: None,
             })
             .collect())
     }

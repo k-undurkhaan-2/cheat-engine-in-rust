@@ -59,6 +59,20 @@ jobs:
             target/phase5/runtime-*.log
             target/phase5/runtime-*.json
           if-no-files-found: warn
+      - name: Run phase 6 region metadata acceptance
+        if: ${{ !cancelled() && steps.dll-fixtures.outcome == 'success' }}
+        timeout-minutes: 8
+        shell: pwsh
+        run: ./scripts/verify-phase6.ps1 -Backend ${{ matrix.lua }}
+      - name: Preserve phase 6 runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase6-runtime-${{ matrix.lua }}
+          path: |
+            target/phase6/runtime-*.log
+            target/phase6/runtime-*.json
+          if-no-files-found: warn
       - name: Preserve DLL runtime evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -73,6 +87,10 @@ jobs:
           python-version: '3.12'
       - name: Verify Python snapshot reader against Rust
         run: python scripts/verify_snapshot_python.py
+      - name: Verify Python region metadata validation
+        env:
+          CER_TEST_READER: target/debug/cer.exe
+        run: python scripts/test_snapshot_regions.py
       - name: Build release
         run: cargo build --locked --workspace --release --no-default-features --features ce-cli/${{ matrix.lua }},ce-lua/${{ matrix.lua }}
       - uses: actions/upload-artifact@v4

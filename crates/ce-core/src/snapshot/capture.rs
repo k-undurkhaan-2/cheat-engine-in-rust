@@ -29,6 +29,9 @@ impl MemoryAccess for Counted {
     fn is_alive(&self) -> bool {
         self.inner.is_alive()
     }
+    fn query_region(&self, address: u64) -> Result<MemoryRegion> {
+        self.inner.query_region(address)
+    }
     fn regions(&self) -> Result<Vec<MemoryRegion>> {
         self.inner.regions()
     }
@@ -203,6 +206,7 @@ pub fn capture_snapshot(
                 })
                 .collect(),
             regions: Vec::new(),
+            region_query: None,
             skipped: Vec::new(),
             files: Vec::new(),
         };
@@ -234,6 +238,9 @@ pub fn capture_snapshot(
                 }
             }
         } else {
+            if frame.version >= 3 {
+                capture_region_metadata(&ctx, &selection_dir, &mut frame)?;
+            }
             capture_ranges(&ctx, request, stage, &selection_dir, &mut frame, progress)?;
             if request.mode == SnapshotMode::CandidateWindows {
                 let mut records = 0;
@@ -283,9 +290,14 @@ pub fn capture_snapshot(
                     .saturating_add(request.interval_ms.saturating_mul(1000)),
             )
         };
-        if frame.version == 1 {
+        if frame.version < 3 {
+            frame.region_query = None;
+            frame.stats.region_metadata_complete = None;
             for region in &mut frame.regions {
-                region.copy_on_write = None;
+                region.win32 = None;
+                if frame.version == 1 {
+                    region.copy_on_write = None;
+                }
             }
         }
         write_json(&stage.join("frame.json"), &frame)?;
@@ -308,7 +320,9 @@ pub fn capture_snapshot(
         });
         // A failed manifest replacement leaves an unreferenced immutable directory.
         write_json(&manifest_path, &manifest)?;
-        complete &= frame.stats.discovery_complete && frame.stats.capture_complete;
+        complete &= frame.stats.discovery_complete
+            && frame.stats.capture_complete
+            && frame.stats.region_metadata_complete != Some(false);
         last = frame.stats;
         progress.frames.fetch_add(1, Ordering::Relaxed);
     }
@@ -319,6 +333,40 @@ pub fn capture_snapshot(
         complete,
         last,
     })
+}
+
+fn capture_region_metadata(
+    ctx: &ScriptContext,
+    selection_dir: &Path,
+    frame: &mut SnapshotFrame,
+) -> Result<()> {
+    let mut input = BufReader::new(File::open(selection_dir.join("selection.bin"))?);
+    let mut unresolved = false;
+    let ranges = std::iter::from_fn(|| {
+        loop {
+            match Selection::read(&mut input) {
+                Ok(Some(row)) if row.address == NONE => unresolved = true,
+                Ok(Some(row)) => {
+                    return Some(
+                        row.start
+                            .checked_add(row.length)
+                            .map(|end| RegionRange {
+                                start: row.start,
+                                end,
+                            })
+                            .ok_or_else(|| invalid("selection range overflow")),
+                    );
+                }
+                Ok(None) => return None,
+                Err(error) => return Some(Err(error)),
+            }
+        }
+    });
+    let observed = query_regions_sorted(ctx.memory.as_ref(), ranges, &ctx.cancel)?;
+    frame.regions = observed.regions.into_iter().map(Into::into).collect();
+    frame.region_query = Some(observed.query);
+    frame.stats.region_metadata_complete = Some(observed.complete && !unresolved);
+    Ok(())
 }
 
 fn selection(

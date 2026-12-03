@@ -30,6 +30,9 @@ impl MemoryAccess for CountedMemory {
     fn modules(&self) -> Result<Vec<ModuleInfo>> {
         self.inner.modules()
     }
+    fn query_region(&self, address: u64) -> Result<MemoryRegion> {
+        self.inner.query_region(address)
+    }
     fn regions(&self) -> Result<Vec<MemoryRegion>> {
         self.inner.regions()
     }

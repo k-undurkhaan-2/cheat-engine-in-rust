@@ -8,7 +8,7 @@ use std::{
     sync::atomic::AtomicU64,
 };
 
-pub const SNAPSHOT_VERSION: u32 = 2;
+pub const SNAPSHOT_VERSION: u32 = 3;
 pub(crate) const MAX_JSON: u64 = 16 * 1024 * 1024;
 pub(crate) const NONE: u64 = u64::MAX;
 
@@ -241,6 +241,8 @@ pub struct SnapshotRegion {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy_on_write: Option<bool>,
     pub kind: RegionKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub win32: Option<Win32RegionMetadata>,
 }
 impl From<MemoryRegion> for SnapshotRegion {
     fn from(r: MemoryRegion) -> Self {
@@ -252,8 +254,29 @@ impl From<MemoryRegion> for SnapshotRegion {
             executable: r.executable,
             copy_on_write: r.copy_on_write,
             kind: r.kind,
+            win32: r.win32,
         }
     }
+}
+impl From<&SnapshotRegion> for MemoryRegion {
+    fn from(r: &SnapshotRegion) -> Self {
+        Self {
+            base: r.base,
+            size: r.size,
+            readable: r.readable,
+            writable: r.writable,
+            executable: r.executable,
+            copy_on_write: r.copy_on_write,
+            kind: r.kind,
+            win32: r.win32,
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WindowRegions {
+    pub regions: Vec<SnapshotRegion>,
+    pub region_query_errors: Vec<RegionQueryError>,
+    pub region_metadata_complete: Option<bool>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SnapshotFile {
@@ -285,6 +308,8 @@ pub struct SnapshotStats {
     pub read_transferred_bytes: u64,
     pub discovery_complete: bool,
     pub capture_complete: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region_metadata_complete: Option<bool>,
     pub discovery_seconds: f64,
     pub sample_seconds: f64,
     pub publish_seconds: f64,
@@ -309,6 +334,8 @@ pub struct SnapshotFrame {
     pub source_sha256: Option<String>,
     pub modules: Vec<SnapshotModule>,
     pub regions: Vec<SnapshotRegion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region_query: Option<RegionQueryInfo>,
     pub skipped: Vec<String>,
     pub files: Vec<SnapshotFile>,
 }

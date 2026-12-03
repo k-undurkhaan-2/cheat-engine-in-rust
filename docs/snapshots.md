@@ -1,5 +1,10 @@
 # Persistent capture and offline analysis
 
+New sequences use V3 and collect full region metadata for windows/ranges on every
+frame. See [phase 6](phase6.md) for raw Win32 attributes, field validity, partial
+query results, DLL queries and offline region joins. V1/V2 remain appendable in
+their original format; create a new sequence to collect the new metadata.
+
 `snapshot capture` creates a `.cersnap` directory that can be read without the
 target process. The three independent modes share one format and capture core:
 

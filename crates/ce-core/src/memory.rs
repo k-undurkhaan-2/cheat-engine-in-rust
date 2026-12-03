@@ -17,6 +17,42 @@ pub enum RegionKind {
     Private,
     Image,
     Mapped,
+    Unknown,
+}
+/// Unmodified Win32 query fields. A stored value is usable only when its bit is set.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Win32RegionMetadata {
+    pub state: u32,
+    pub protect: u32,
+    pub r#type: u32,
+    #[serde(with = "crate::snapshot::hex")]
+    pub allocation_base: u64,
+    pub allocation_protect: u32,
+    pub valid_fields: u32,
+}
+impl Win32RegionMetadata {
+    pub const STATE: u32 = 1;
+    pub const PROTECT: u32 = 2;
+    pub const TYPE: u32 = 4;
+    pub const ALLOCATION_BASE: u32 = 8;
+    pub const ALLOCATION_PROTECT: u32 = 16;
+    pub const COMMIT: u32 = 0x1000;
+    pub const RESERVE: u32 = 0x2000;
+    pub const FREE: u32 = 0x10000;
+
+    pub fn expected_valid_fields(&self) -> u32 {
+        let mut fields = Self::STATE;
+        if matches!(self.state, Self::COMMIT | Self::RESERVE) {
+            fields |= Self::TYPE | Self::ALLOCATION_BASE;
+            if self.allocation_protect != 0 {
+                fields |= Self::ALLOCATION_PROTECT;
+            }
+            if self.state == Self::COMMIT {
+                fields |= Self::PROTECT;
+            }
+        }
+        fields
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemoryRegion {
@@ -28,6 +64,36 @@ pub struct MemoryRegion {
     #[serde(default)]
     pub copy_on_write: Option<bool>,
     pub kind: RegionKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub win32: Option<Win32RegionMetadata>,
+}
+impl MemoryRegion {
+    pub fn from_win32(base: u64, size: u64, mut raw: Win32RegionMetadata) -> Self {
+        raw.valid_fields = raw.expected_valid_fields();
+        let committed = raw.state == Win32RegionMetadata::COMMIT;
+        let protection = raw.protect & 0xff;
+        Self {
+            base,
+            size,
+            readable: committed
+                && raw.protect & 0x100 == 0
+                && matches!(protection, 0x02 | 0x04 | 0x08 | 0x20 | 0x40 | 0x80),
+            writable: committed && matches!(protection, 0x04 | 0x08 | 0x40 | 0x80),
+            executable: committed && matches!(protection, 0x10 | 0x20 | 0x40 | 0x80),
+            copy_on_write: committed.then_some(matches!(protection, 0x08 | 0x80)),
+            kind: if raw.valid_fields & Win32RegionMetadata::TYPE == 0 {
+                RegionKind::Unknown
+            } else {
+                match raw.r#type {
+                    0x20000 => RegionKind::Private,
+                    0x40000 => RegionKind::Mapped,
+                    0x1000000 => RegionKind::Image,
+                    _ => RegionKind::Unknown,
+                }
+            },
+            win32: Some(raw),
+        }
+    }
 }
 
 /// Opaque operating-system page protection, retained verbatim for restoration.
@@ -60,6 +126,11 @@ impl ProcessIdentity {
 }
 
 pub trait MemoryAccess: Send + Sync {
+    /// One native query, with VirtualQueryEx semantics (an interior query may return a suffix).
+    /// Use `query_regions` to obtain complete boundaries for selected ranges.
+    fn query_region(&self, _address: u64) -> Result<MemoryRegion> {
+        Err(Error::Unsupported("target region metadata query".into()))
+    }
     /// Allocate target memory, optionally entirely within signed-rel32 reach of `near`.
     fn allocate(
         &self,

@@ -83,6 +83,7 @@ impl MemoryAccess for PointerFixtureMemory {
                 executable: false,
                 copy_on_write: Some(false),
                 kind: RegionKind::Private,
+                win32: None,
             })
             .collect())
     }

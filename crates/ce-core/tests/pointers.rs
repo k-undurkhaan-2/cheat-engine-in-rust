@@ -12,6 +12,25 @@ struct Memory {
     identity: u64,
 }
 impl MemoryAccess for Memory {
+    fn query_region(&self, address: u64) -> Result<MemoryRegion> {
+        let (base, size, state) = if address < self.base {
+            (0, self.base, 0x10000)
+        } else {
+            (self.base, self.data.lock().unwrap().len() as u64, 0x1000)
+        };
+        Ok(MemoryRegion::from_win32(
+            base,
+            size,
+            Win32RegionMetadata {
+                state,
+                protect: 4,
+                r#type: 0x20000,
+                allocation_base: self.base,
+                allocation_protect: 4,
+                valid_fields: 0,
+            },
+        ))
+    }
     fn pid(&self) -> u32 {
         17
     }
@@ -40,6 +59,7 @@ impl MemoryAccess for Memory {
             executable: false,
             copy_on_write: Some(false),
             kind: RegionKind::Private,
+            win32: None,
         }])
     }
     fn read_into(&self, address: u64, bytes: &mut [u8]) -> Result<usize> {

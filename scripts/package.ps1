@@ -36,7 +36,7 @@ try {
     }
     $dllOutput = Join-Path $Output 'examples\dll\bin'
     New-Item -ItemType Directory -Path $dllOutput -Force | Out-Null
-    foreach ($name in @('ordinary','cer-v1','cer-v2','cer-v3','dependency','dependent')) {
+    foreach ($name in @('ordinary','cer-v1','cer-v2','cer-v3','regions','dependency','dependent')) {
         Copy-Item -LiteralPath "target/phase4/dlls/$name.dll" -Destination $dllOutput -Force
     }
     if (-not $SkipRuntimeVerification) { foreach ($version in @('5.3', '5.4')) {

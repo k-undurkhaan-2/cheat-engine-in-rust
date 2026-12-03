@@ -1,6 +1,6 @@
 use crate::{
     Error, MemoryAccess, MemoryRegion, ModuleInfo, PageProtection, ProcessInfo, ProtectionRegion,
-    RegionKind, Result, checked_range, invalid,
+    Result, Win32RegionMetadata, checked_range, invalid,
 };
 use std::{
     ffi::c_void,
@@ -297,10 +297,31 @@ impl MemoryAccess for ProcessSession {
         }
         Ok(duplicated as u64)
     }
-    fn regions(&self) -> Result<Vec<MemoryRegion>> {
+    fn query_region(&self, address: u64) -> Result<MemoryRegion> {
         if !self.is_alive() {
             return Err(Error::ProcessExited);
         }
+        checked_range(self, address, 1)?;
+        let mut info: MEMORY_BASIC_INFORMATION = unsafe { zeroed() };
+        let returned = unsafe {
+            VirtualQueryEx(
+                self.handle.0,
+                address as *const c_void,
+                &mut info,
+                size_of::<MEMORY_BASIC_INFORMATION>(),
+            )
+        };
+        if returned == 0 {
+            let error = os_error("VirtualQueryEx", address, 0);
+            if !self.is_alive() {
+                return Err(Error::ProcessExited);
+            }
+            return Err(error);
+        }
+        decode_region_information(info, returned, address, self.width)
+    }
+
+    fn regions(&self) -> Result<Vec<MemoryRegion>> {
         let mut address = 0_u64;
         let maximum = if self.width == 4 {
             1_u64 << 32
@@ -309,67 +330,18 @@ impl MemoryAccess for ProcessSession {
         };
         let mut output = Vec::new();
         while address < maximum {
-            let mut info: MEMORY_BASIC_INFORMATION = unsafe { zeroed() };
-            if unsafe {
-                VirtualQueryEx(
-                    self.handle.0,
-                    address as *const c_void,
-                    &mut info,
-                    size_of::<MEMORY_BASIC_INFORMATION>(),
-                )
-            } == 0
-            {
-                if unsafe { GetLastError() } == ERROR_INVALID_PARAMETER {
-                    break;
-                }
-                return Err(os_error("VirtualQueryEx", address, 0));
+            let region = match self.query_region(address) {
+                Ok(region) => region,
+                Err(Error::Memory {
+                    code: ERROR_INVALID_PARAMETER,
+                    ..
+                }) => break,
+                Err(error) => return Err(error),
+            };
+            address = region.base + region.size;
+            if region.win32.is_some_and(|raw| raw.state == MEM_COMMIT) {
+                output.push(region);
             }
-            let next = (info.BaseAddress as u64).saturating_add(info.RegionSize as u64);
-            if next <= address {
-                break;
-            }
-            if info.State == MEM_COMMIT {
-                let protection = info.Protect & 0xff;
-                let readable = info.Protect & PAGE_GUARD == 0
-                    && matches!(
-                        protection,
-                        PAGE_READONLY
-                            | PAGE_READWRITE
-                            | PAGE_WRITECOPY
-                            | PAGE_EXECUTE_READ
-                            | PAGE_EXECUTE_READWRITE
-                            | PAGE_EXECUTE_WRITECOPY
-                    );
-                output.push(MemoryRegion {
-                    copy_on_write: Some(matches!(
-                        protection,
-                        PAGE_WRITECOPY | PAGE_EXECUTE_WRITECOPY
-                    )),
-                    base: info.BaseAddress as u64,
-                    size: info.RegionSize as u64,
-                    readable,
-                    writable: matches!(
-                        protection,
-                        PAGE_READWRITE
-                            | PAGE_WRITECOPY
-                            | PAGE_EXECUTE_READWRITE
-                            | PAGE_EXECUTE_WRITECOPY
-                    ),
-                    executable: matches!(
-                        protection,
-                        PAGE_EXECUTE
-                            | PAGE_EXECUTE_READ
-                            | PAGE_EXECUTE_READWRITE
-                            | PAGE_EXECUTE_WRITECOPY
-                    ),
-                    kind: match info.Type {
-                        MEM_IMAGE => RegionKind::Image,
-                        MEM_MAPPED => RegionKind::Mapped,
-                        _ => RegionKind::Private,
-                    },
-                });
-            }
-            address = next;
         }
         Ok(output)
     }
@@ -516,4 +488,62 @@ pub fn performance_counter() -> Result<(u64, u64)> {
         return Err(os_error("QueryPerformanceCounter", 0, 0));
     }
     Ok((counter as u64, frequency as u64))
+}
+
+fn decode_region_information(
+    info: MEMORY_BASIC_INFORMATION,
+    returned: usize,
+    address: u64,
+    width: usize,
+) -> Result<MemoryRegion> {
+    if returned != size_of::<MEMORY_BASIC_INFORMATION>() {
+        return Err(invalid(
+            "VirtualQueryEx returned a short information structure",
+        ));
+    }
+    let region = MemoryRegion::from_win32(
+        info.BaseAddress as u64,
+        info.RegionSize as u64,
+        Win32RegionMetadata {
+            state: info.State,
+            protect: info.Protect,
+            r#type: info.Type,
+            allocation_base: info.AllocationBase as u64,
+            allocation_protect: info.AllocationProtect,
+            valid_fields: 0,
+        },
+    );
+    let end = crate::validate_region(&region, width)?;
+    if region.base > address || end <= address {
+        return Err(invalid(
+            "VirtualQueryEx returned an invalid region boundary",
+        ));
+    }
+    Ok(region)
+}
+
+#[cfg(test)]
+mod region_tests {
+    use super::*;
+    #[test]
+    fn truncated_query_structures_are_rejected_without_decoding_fields() {
+        for length in [0, 1, size_of::<MEMORY_BASIC_INFORMATION>() - 1] {
+            assert!(decode_region_information(unsafe { zeroed() }, length, 0, 8).is_err());
+        }
+        let info = MEMORY_BASIC_INFORMATION {
+            BaseAddress: 0x1000 as *mut c_void,
+            RegionSize: 4096,
+            State: MEM_COMMIT,
+            Protect: PAGE_READWRITE | PAGE_GUARD,
+            AllocationBase: 0x1000 as *mut c_void,
+            AllocationProtect: PAGE_READWRITE,
+            Type: MEM_PRIVATE,
+            ..unsafe { zeroed() }
+        };
+        let region =
+            decode_region_information(info, size_of::<MEMORY_BASIC_INFORMATION>(), 0x1010, 8)
+                .unwrap();
+        assert_eq!(region.win32.unwrap().protect, PAGE_READWRITE | PAGE_GUARD);
+        assert!(!region.readable);
+    }
 }
