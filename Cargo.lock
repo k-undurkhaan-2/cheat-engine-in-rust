@@ -104,7 +104,7 @@ dependencies = [
 
 [[package]]
 name = "ce-aa"
-version = "0.5.0-rc.1"
+version = "0.6.1"
 dependencies = [
  "ce-core",
  "cmake",
@@ -113,7 +113,7 @@ dependencies = [
 
 [[package]]
 name = "ce-cli"
-version = "0.5.0-rc.1"
+version = "0.6.1"
 dependencies = [
  "ce-core",
  "ce-lua",
@@ -128,7 +128,7 @@ dependencies = [
 
 [[package]]
 name = "ce-core"
-version = "0.5.0-rc.1"
+version = "0.6.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -141,7 +141,7 @@ dependencies = [
 
 [[package]]
 name = "ce-injected-host"
-version = "0.5.0-rc.1"
+version = "0.6.1"
 dependencies = [
  "cc",
  "ce-core",
@@ -152,7 +152,7 @@ dependencies = [
 
 [[package]]
 name = "ce-lua"
-version = "0.5.0-rc.1"
+version = "0.6.1"
 dependencies = [
  "ce-aa",
  "ce-core",
@@ -164,7 +164,7 @@ dependencies = [
 
 [[package]]
 name = "ce-native"
-version = "0.5.0-rc.1"
+version = "0.6.1"
 dependencies = [
  "ce-core",
  "libffi",
