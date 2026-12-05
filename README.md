@@ -61,6 +61,8 @@ The `0.6.2` source and CI distribution have passed the
 [hosted acceptance below](#release-validation). Publication of the versioned
 download remains pending the final third-party notice bundle, release and
 validation archives, SHA-256 checksums, and verification of those final archives.
+The [0.6.2 release notes and publication record](docs/releases/0.6.2.md) track the
+planned assets and the evidence required for publication.
 Published downloads are listed on
 [GitHub Releases](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/releases).
 

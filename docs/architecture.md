@@ -1,11 +1,14 @@
-# Phase 1 architecture
+# Architecture
 
-The original architecture below is extended by the [phase 4 DLL runner and
-controlled injection design](phase4.md). Precompiled CER and ordinary C calls
-share loading, cancellation and reports through `DllInvocation`, `DllResult`
-and `NativeContext`; the ordinary branch does not construct a process session.
-The isolated bootstrap/report are versioned. Win64 FFI owns all arguments until
-return, and only the separate laboratory example creates remote target threads.
+The original memory engine is extended by [precompiled DLL calls](dll-calls.md),
+[persistent DLL sessions, x64 injection and Auto Assembler](phase5.md), and
+[native region metadata](phase6.md). Precompiled CER and ordinary C calls share
+loading, cancellation and reports through `DllInvocation`, `DllResult` and
+`NativeContext`. Isolated/inproc ordinary calls need no attached process;
+injected execution requires a native x64 target and constructs its service and
+call storage inside that process. The host protocols are versioned.
+Win64 FFI owns all arguments until return. The [phase 4 probe](phase4.md) remains
+a controlled regression fixture alongside the production injected host.
 
 ## Components
 
@@ -15,9 +18,11 @@ attached process. `MemoryAccess` is the testable process boundary. `ProcessSessi
 implements it with Win32 and closes its handle on drop. x64 hosts inspect x64 or
 WOW64 x86 targets; target pointer width controls every pointer-chain dereference.
 
-`ce-lua` supplies an embedded Lua 5.3 state and a serial timer event loop.
+`ce-lua` supplies an embedded Lua 5.3 or 5.4 state and a serial timer event loop.
 `ce-native` supplies the C ABI, MSVC compiler/cache integration, DLL execution,
-and a separate-process runner. `ce-cli` owns the attached session and exposes
+and persistent execution sessions. `ce-injected-host` supplies the native x64
+target service. `ce-aa` owns parsing, assembly, patch journals and recovery for
+the supported x86/x64 AA subset. `ce-cli` owns the attached session and exposes
 commands, a REPL, batch execution, the native host, and the deterministic fixture.
 All frontends call the same memory and scan implementations.
 
@@ -73,9 +78,10 @@ process scan is not an atomic snapshot: the target can change during collection.
 
 The CLI holds at most one script job. In interactive mode it runs on a dedicated
 thread so the user can issue `stop` or inspect jobs. Changing processes stops the
-job and freezes before discarding process-specific scan, symbol, table, and Lua
-state. Switching tables stops active work and resets Lua state without executing
-the imported table's code.
+job, disables active AA/CT scripts, unloads DLL sessions and stops freezes before
+discarding process-specific scan, symbol, table, and Lua state. Switching tables
+performs the same script/DLL cleanup and resets Lua state without executing the
+imported table's code. Cleanup failure retains the existing session for recovery.
 
 Freeze tasks share one scheduler and re-resolve their pointer chains each tick.
 A failed task stops retrying and exposes its error. Process exit stops all tasks.
@@ -101,14 +107,16 @@ own threads and must not retain callbacks, buffers, or contexts after returning.
 In-process cancellation is cooperative; native access violations or noncooperative
 loops can terminate or stall the tool. Native plugins are trusted code.
 
-For CER isolation, the parent starts `cer-script-host`, duplicates the target handle
-into it, and sends a versioned bootstrap message on stdin. The worker constructs its
-own core session and calls the same DLL. The ordinary C branch instead sends an
-explicit prototype and constructs only local argument storage and a native log/
-cancellation context. A temporary JSON report contains typed results, logs,
-timing, and worker resource usage. Native stdout/stderr are captured separately.
-Timeout/cancellation kills and reaps the worker, without injecting code into the
-target process.
+For CER isolation, the parent starts a `cer-script-host --service` child for each
+loaded module and duplicates the target handle into it for invocation. A
+versioned session protocol carries requests, typed results and CER logs. The
+worker constructs its own core session and calls the same DLL. Ordinary C calls
+instead reconstruct an explicit prototype and local argument storage without
+requiring an attached target. Native stdout/stderr are captured separately.
+One-shot commands use the same registry and unload after completion; persistent
+sessions retain the child until unload. Timeout/cancellation terminates and
+reaps that child. The legacy stdin bootstrap and temporary JSON report path
+remain available through the older isolated-host entry points.
 
 Compilation uses discovered MSVC x64 tools and invokes the compiler directly.
 Source, SDK contents, build profile, compiler identity, and SDK environment form
@@ -139,9 +147,9 @@ V1 DLLs still receive a V1 header. V2 DLLs receive version 2 and size 120 and us
 their generation without keeping the handle map locked during capture. Callback
 input and result structs remain caller-owned for the synchronous call.
 
-The isolated host bootstrap copies read-only CT XML as well as startup symbols
-and the duplicated process handle. It parses CT definitions without executing
-scripts. Both execution modes then call the identical core collector. Host kill
+Each isolated CER invocation transfers read-only CT XML, startup symbols and
+the duplicated process handle. The host parses CT definitions without executing
+scripts. All three execution modes call the identical core collector. Host kill
 can leave staging/orphan files, which offline readers ignore.
 
 ## Phase 3 extensions
@@ -150,7 +158,7 @@ can leave staging/orphan files, which offline readers ignore.
 152-byte x64 table. JSON control requests use an explicit request version and
 produce separately readable/closable response handles, so buffer sizing does
 not replay a mutation. Raw scan pages fill caller-owned address/value arrays.
-Both native modes take an independent CT definition copy at entry. The shared
+All three native modes take an independent CT definition copy at entry. The shared
 pointer command dispatcher supplies map/search/rescan and file export, while
 adding records to the parent CT remains a CLI/Lua operation.
 
@@ -158,7 +166,8 @@ adding records to the parent CT remains a CLI/Lua operation.
 first result block; sparse pages seek to fixed-width sample records; dense pages
 reuse one block and its bitmap rank index. Formatted pages are layered over raw
 pages. Online scans and snapshot collectors use the same typed predicates.
-New snapshot metadata uses V2; the payload layouts and V1 readers are retained.
+Phase 3 introduced V2 snapshot metadata while retaining the payload layouts and
+V1 reading. Phase 6 extends new captures to V3 and retains V1/V2 reading and append.
 
 `ce-core::pointer` streams live or valid snapshot bytes into address/value
 indices, externally sorts inverse values, and publishes versioned datasets by
@@ -175,3 +184,17 @@ Lua. FoundLists pin completed generations independently. Script completion joins
 unfinished scans and runtime destruction releases them. CT batches snapshot
 their ID selection once, use the table's derived index, and release the table
 lock before calling Lua scripts.
+
+## Region observations
+
+Phase 6 uses a shared read-only region query to retain full intersecting memory
+boundaries, raw Win32 attributes and explicit field validity. Candidate-window
+and memory-region captures query current metadata on every frame, including
+fixed sampling. Query gaps are recorded separately from unreadable payload
+bytes; cancellation or target exit prevents publication of an unfinished frame.
+
+The CER V3 `regions-query` operation uses the existing JSON control callback
+without changing ABI layouts. Rust/Python offline readers join windows to the
+recorded regions and preserve unknown metadata in legacy datasets. Query and
+read intervals can observe different target states; neither is an atomic memory
+snapshot. See the [V3 format contract](snapshot-format.md#region-observations-v3).
