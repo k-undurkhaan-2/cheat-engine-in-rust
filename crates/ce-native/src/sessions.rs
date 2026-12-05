@@ -274,11 +274,7 @@ impl Client {
             if matches!(self.owner, Owner::Isolated(_))
                 && let Err(error) = self.context.check()
             {
-                self.owner.kill();
-                self.pending = None;
-                self.broken = true;
-                self.collect_output()?;
-                return Err(error);
+                return Err(self.fail(error));
             }
             self.refresh()?;
             if let Some(result) = self.completion.take() {
@@ -289,17 +285,19 @@ impl Client {
             }
             let timed_out = began.elapsed() >= timeout;
             if timed_out || (!self.cancel_sent && self.context.cancel.is_cancelled()) {
+                if matches!(self.owner, Owner::Isolated(_)) {
+                    // Cancellation may arrive after the check at the top of the loop.
+                    // Preserve its type for CLI stop, even if the deadline also elapsed.
+                    let error = self
+                        .context
+                        .check()
+                        .err()
+                        .unwrap_or_else(|| invalid("isolated host timed out and was reaped"));
+                    return Err(self.fail(error));
+                }
                 if !self.cancel_sent {
                     self.send(Command::Cancel { request })?;
                     self.cancel_sent = true;
-                }
-                if matches!(self.owner, Owner::Isolated(_)) {
-                    self.owner.kill();
-                    self.pending = None;
-                    self.broken = true;
-                    return Err(invalid(
-                        "isolated host cancelled or timed out and was reaped",
-                    ));
                 }
                 return Err(invalid(format!(
                     "injected request {request} is still pending; cancellation requested; use dll wait"
@@ -795,7 +793,122 @@ fn update<T>(module: &Module, backend: &Backend, result: &Result<T>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
+    use ce_core::{Cancellation, Error, MemoryAccess, MemoryRegion, ModuleInfo, ScriptContext};
+    use std::{io::Write, os::windows::process::CommandExt};
+
+    struct CancelDuringCheck {
+        cancel: Cancellation,
+        armed: AtomicBool,
+    }
+    impl MemoryAccess for CancelDuringCheck {
+        fn pid(&self) -> u32 {
+            1
+        }
+        fn pointer_width(&self) -> usize {
+            8
+        }
+        fn is_alive(&self) -> bool {
+            if self.armed.swap(false, Ordering::AcqRel) {
+                self.cancel.cancel();
+            }
+            true
+        }
+        fn regions(&self) -> Result<Vec<MemoryRegion>> {
+            unreachable!()
+        }
+        fn modules(&self) -> Result<Vec<ModuleInfo>> {
+            unreachable!()
+        }
+        fn read_into(&self, _: u64, _: &mut [u8]) -> Result<usize> {
+            unreachable!()
+        }
+        fn write(&self, _: u64, _: &[u8]) -> Result<usize> {
+            unreachable!()
+        }
+    }
+
+    fn idle_isolated_client(context: NativeContext) -> (Client, Channel) {
+        let listener = Listener::new(&nonce().unwrap()).unwrap();
+        let name = listener.name.clone();
+        let pid = std::process::id();
+        let peer = thread::spawn(move || Channel::connect(&name, pid).unwrap());
+        let channel = listener.accept(pid, Duration::from_secs(5)).unwrap();
+        let peer = peer.join().unwrap();
+        // A harmless child waits for stdin while a local pipe models a pending host.
+        // No DLL is loaded or injected by these unit tests.
+        let owner = Owner::Isolated(
+            ProcessCommand::new(std::env::var_os("COMSPEC").unwrap())
+                .args(["/d", "/c", "set /p CER_TEST_INPUT="])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
+                .spawn()
+                .unwrap(),
+        );
+        (
+            Client {
+                channel: Some(channel),
+                owner,
+                token: String::new(),
+                next: 2,
+                pending: Some(1),
+                operation: Some(Operation::Invoke),
+                loaded: true,
+                cancel_sent: false,
+                context,
+                broken: false,
+                startup_error: None,
+                completion: None,
+                output: Some(CapturedOutput::new().unwrap()),
+            },
+            peer,
+        )
+    }
+
+    #[test]
+    fn isolated_cancellation_during_context_check_preserves_error_and_reaps_host() {
+        let memory = Arc::new(CancelDuringCheck {
+            cancel: Cancellation::default(),
+            armed: AtomicBool::new(false),
+        });
+        let mut script = ScriptContext::new(memory.clone());
+        script.freezes.shutdown();
+        script.cancel = memory.cancel.clone();
+        let context = NativeContext::from_script(script);
+        let logs = context.logs.clone();
+        let (mut client, _peer) = idle_isolated_client(context);
+        client
+            .output
+            .as_ref()
+            .unwrap()
+            .writer("stdout")
+            .unwrap()
+            .write_all(b"pending call\n")
+            .unwrap();
+
+        // The first check sees an uncancelled token, then is_alive sets it before
+        // refresh and the later cancellation branch. No timing or sleeps are needed.
+        assert!(!client.context.cancel.is_cancelled());
+        memory.armed.store(true, Ordering::Release);
+        let error = client.wait(Duration::from_secs(5)).unwrap_err();
+        assert!(matches!(error, Error::Cancelled), "{error:?}");
+        assert!(client.broken && client.pending.is_none());
+        assert!(client.owner.finished().unwrap());
+        assert!(!client.cancel_sent);
+        assert_eq!(*logs.lock().unwrap(), ["stdout: pending call\n"]);
+    }
+
+    #[test]
+    fn isolated_deadline_without_cancellation_is_a_timeout_and_reaps_host() {
+        let (mut client, _peer) = idle_isolated_client(NativeContext::default());
+        let error = client.wait(Duration::ZERO).unwrap_err();
+        assert!(!matches!(error, Error::Cancelled), "{error:?}");
+        assert!(error.to_string().contains("timed out"), "{error}");
+        assert!(client.broken && client.pending.is_none());
+        assert!(client.owner.finished().unwrap());
+        assert!(!client.context.cancel.is_cancelled());
+    }
 
     #[test]
     fn isolated_output_is_incremental_and_bounded_without_loading_code() {
