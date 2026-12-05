@@ -2,8 +2,8 @@
 
 `cer dll run` executes a CER script DLL without compiling its source. `cer dll
 call` invokes an ordinary C export from an explicit JSON prototype. Both require
-a Windows x64 host and an x64 PE DLL. A CER DLL can still access an attached x86
-target through the unchanged V1–V3 API tables.
+a Windows x64 host and an x64 PE DLL. In isolated/inproc mode, a CER DLL can still
+access an attached x86 target through the unchanged V1-V3 API tables.
 
 ```powershell
 cer --pid 1234 dll run .\my-script.dll --mode isolated
@@ -11,9 +11,11 @@ cer dll call .\ordinary.dll --entry add --spec .\add.json --mode isolated
 ```
 
 The default mode is `isolated`, with `--timeout-ms 30000`. Both commands accept
-`--mode inproc` and `--background`. `dll run` requires attachment and the exact
+`--mode isolated|inproc|injected` and `--background`. Injected mode requires an
+attached native x64 target. `dll run` requires attachment and the exact
 exports `ce_script_abi_version` and `ce_script_main`. A nonzero CER return is a
-script failure. `dll call` requires no target and never inserts a PID, context,
+script failure. `dll call` in isolated/inproc mode requires no target. In every
+mode it uses only the declared arguments and never inserts a PID, context,
 buffer length, or other implicit argument. Its numeric return, including nonzero
 values, is data; a successfully returned `42` produces a successful CLI exit.
 `cpp` retains its source compilation/cache step before using the same DLL runner.
@@ -94,7 +96,9 @@ not infer prototypes or support C++ members, structure-by-value arguments,
 variadic calls, callbacks, raw address arguments, or pointer returns. Mangled
 names are not demangled. Parameter pointers always refer to memory owned by this
 call; no numeric target address is converted to a local pointer or sent as one
-through the host protocol. No cross-call DLL state is retained by CER.
+through the host protocol. The one-shot `dll run`/`dll call` commands release
+the module after completion. Use persistent `dll load`/`dll invoke` sessions to
+retain state across calls; see [Phase 5 sessions and recovery](phase5.md).
 
 ## Results, sessions and cancellation
 
@@ -140,26 +144,35 @@ the job. Include `wait` before the command file ends to collect its result;
 ending a session cancels/joins outstanding work. A one-shot startup command with
 `--background` emits the running state and then waits for the final result before
 exiting; it does not create a detached daemon. Only one script job is active per
-session. Ordinary calls have independent cancellation/log storage and work even
-if no process has ever been attached.
+session. Ordinary calls have independent cancellation/log storage. In
+isolated/inproc mode they work even if no process has ever been attached;
+injected mode requires an attached native x64 target.
 
-Each invocation loads, calls, and releases its DLL. The library, prototype and
+Each one-shot invocation loads, calls, and releases its DLL after completion.
+Persistent sessions retain their DLL until `dll unload`. The library, prototype and
 argument buffers outlive the synchronous call. A DLL must stop using all passed
 memory and finish its own workers before returning; C++ exceptions must be
 handled inside the export boundary.
 
-In isolated mode the companion `cer-script-host.exe` receives a versioned
-CER/export bootstrap. It builds local pointer arguments, writes a typed report,
-and exits. Parent cancellation or timeout terminates and reaps the companion.
-Standard output/error are captured separately, with up to 64 KiB of each stream
-included in logs (temporary capture files can grow until the call ends). The
-parent also preserves captured streams when the host fails or crashes.
+In isolated mode, each loaded module owns a `cer-script-host.exe` child using the
+versioned session protocol. It builds local pointer arguments and returns typed
+results. One-shot calls unload the module after completion; persistent sessions
+keep the host until unload. Parent cancellation or timeout terminates and reaps
+the companion. Standard output/error are captured separately with bounded
+per-call log excerpts; temporary capture files can grow for the host's lifetime.
+The parent also preserves captured streams when the host fails or crashes.
 
 In process mode, timeout/`stop`/Ctrl+C only records cancellation. CER can observe
 it through callbacks; an ordinary C function cannot observe the CER token. The
 caller waits until the function returns before releasing arguments and unloading
 the DLL. An unresponsive function can therefore block indefinitely. DLL writes
 to stdout/stderr in this mode are not intercepted and may corrupt JSON output.
+
+In injected mode, the target-side service owns the library, call arguments and
+CER context. Timeout/cancellation retains a pending request until its worker
+returns; `dll list` and `dll wait` observe that request without invoking it again.
+The service never redirects target stdout/stderr, and cleanup never terminates
+the target. See [timeouts and recovery](phase5.md#timeouts-and-recovery).
 
 ## Loading and building examples
 
@@ -170,6 +183,12 @@ LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`. Adjacent dependency DLLs are supported withou
 changing the working directory or process-wide DLL search configuration. A
 loader error includes the DLL path and the Windows error supplied by the system.
 See [Microsoft's loader reference](https://learn.microsoft.com/en-us/windows/win32/api/libloaderapi/nf-libloaderapi-loadlibraryexw).
+
+Injected mode must first load the companion `cer_injected_host.dll` into the
+target. Failure at that stage means the requested entry has not run; the loader
+thread's zero exit value is not a captured Win32 error. See
+[injected host load failures](phase5.md#injected-host-load-failures) for the PID,
+path and signature-policy diagnostics introduced in `0.6.2`.
 
 From a source checkout, build the standalone C/CER/probe examples once:
 

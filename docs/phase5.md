@@ -8,14 +8,18 @@ The distribution includes both Lua runtimes, `cer-script-host.exe`,
 ## DLL sessions
 
 Run these commands in a REPL or `--commands` file. IDs in examples must be replaced
-with the ID actually returned by `dll load`.
+with the ID reported after the load's `wait`. In a REPL, load and invoke start
+background jobs; wait for each before using its result or unloading the module.
 
 ```text
 dll inspect "examples/dll/bin/ordinary.dll"
 dll load "examples/dll/bin/ordinary.dll" --mode isolated
+wait
 dll list
 dll invoke 1 --entry counter --spec examples/dll/specs/counter.json
+wait
 dll invoke 1 --entry counter --spec examples/dll/specs/counter.json
+wait
 dll unload 1
 ```
 
@@ -32,7 +36,9 @@ are not redirected.
 attach 1234
 symbol fixture_value 0x12345678
 dll load examples/dll/bin/cer-v3.dll --mode injected
+wait
 dll invoke 2 --cer --timeout-ms 30000
+wait
 dll list
 dll unload 2
 ```

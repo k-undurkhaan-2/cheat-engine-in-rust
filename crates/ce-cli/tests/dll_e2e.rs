@@ -402,7 +402,11 @@ fn cli_startup_repl_batch_jobs_paths_and_no_compiler() {
             quote(&library),
             quote(&spec_path)
         );
-        assert!(success(cli(&[], Some(&commands))).contains("\"stopped\":true"));
+        let stopped = success(cli(&[], Some(&commands)));
+        assert!(
+            stopped.contains("\"stopped\":true"),
+            "{mode} export cancellation: {stopped}"
+        );
         std::fs::write(
             &spec_path,
             serde_json::to_vec(&spec("i32", json!([]))).unwrap(),
@@ -451,7 +455,11 @@ fn cli_startup_repl_batch_jobs_paths_and_no_compiler() {
             target.child.id(),
             quote(&dll("cer-wait"))
         );
-        assert!(success(cli(&[], Some(&cancel))).contains("\"stopped\":true"));
+        let stopped = success(cli(&[], Some(&cancel)));
+        assert!(
+            stopped.contains("\"stopped\":true"),
+            "{mode} CER cancellation: {stopped}"
+        );
         let batch = dir.path().join("cer batch.txt");
         std::fs::write(&batch, commands).unwrap();
         assert!(

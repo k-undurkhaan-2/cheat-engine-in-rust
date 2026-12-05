@@ -13,21 +13,21 @@ symbols are resolved at access time.
 The table model preserves unknown elements and attributes on export, including
 unsupported script content. It does not promise byte-for-byte XML formatting
 preservation. Invalid XML and duplicate IDs fail import. Unsupported types,
-nonliteral offsets, and native assembly scripts are listed with an unsupported
-reason; supported operations must not execute these entries. Grouping is
+nonliteral offsets, and unsupported script constructs are reported explicitly;
+unsupported entries must not execute. Native AA uses the documented
+[Auto Assembler subset](aa-compatibility.md). Grouping is
 structural: CE GUI options, hotkeys, dropdown UI, custom types, compressed tables,
 trainers, forms, and embedded files are not
 implemented. XML DTD/entity declarations are rejected.
 
-Import does not execute Lua or restore activation/freezing. `table run-lua`
-explicitly runs the root `LuaScript`. Auto Assembler entries are accepted only
-when their executable contents are Lua blocks, optionally inside
-`[ENABLE]`/`[DISABLE]` sections. `{$lua}`, `{$asm}`, and `syntaxcheck` are recognized;
-native assembly outside Lua is rejected. This is a wrapper parser, not an Auto
-Assembler implementation. Only section contents execute; returned assembler
-text raises an unsupported-operation error. Reassigning the current `Active`
-state does not execute a section again. C++ scripts are executed through `cpp`, not a CE-specific
-CT extension.
+Import does not execute Lua/AA or restore activation/freezing. `table run-lua`
+explicitly runs the root `LuaScript`. Auto Assembler records support the
+documented x86/x64 subset, `[ENABLE]`/`[DISABLE]`, mixed `{$lua}`/`{$asm}`, and
+Lua returning assembly text. CLI, CT and Lua APIs share activation ownership,
+saved disable code, reverse cleanup and retained recovery records. Reassigning
+the current `Active` state is idempotent. Editing or deleting an active script
+first disables its saved version. C++ scripts run through `cpp`. See
+[Phase 5 lifecycle and recovery](phase5.md).
 
 ## Lua 5.3 / 5.4 subset
 
@@ -61,10 +61,12 @@ library call cannot necessarily be interrupted until it returns.
 | `cer.scan.aob(options)` | Range/module/protection filtered paginated AOB results, with explicit completeness and statistics. |
 | `cer.pointer.*` | Persistent map/scan/rescan/info/verify/results/export/add_to_table using shared core request models. |
 | `cer.table.*` | Hierarchy editing, traversal, export and fixed-ID batch read/write/activation. |
+| `autoAssemble`, `autoAssembleCheck` | Shared AA/Lua coordinator with session-bound disable references; `targetself=true` is unsupported. Checks may run Lua and temporarily allocate target memory. See [Phase 5](phase5.md). |
 
 Type constants are `vtByte`, `vtWord`, `vtDword`, `vtQword`, `vtSingle`,
-`vtDouble`, `vtString`, and `vtByteArray`. GUI, debugger, allocation/injection,
-full assembler, CE threads, and other undocumented APIs are outside the subset.
+`vtDouble`, `vtString`, and `vtByteArray`. GUI, debugger, standalone allocation/
+injection APIs, full CE assembler compatibility, CE threads, and other
+undocumented APIs are outside the Lua subset.
 Calls fail explicitly or with the normal named Lua undefined-function error.
 `AOBScan` raises an error when reads fail within selected readable regions, rather
 than presenting an incomplete result as a complete search.
@@ -79,18 +81,24 @@ freeze value under the scheduler lock, so a later freeze tick retains the edit.
 
 ## Native scripts
 
-Precompiled x64 DLLs are supported by `dll run` (CER V1–V3, attached x64 or x86
-target) and `dll call` (explicit Windows x64 C prototype, no attachment needed).
-See [DLL calls](dll-calls.md) for numeric, string, buffer, ownership and output
-contracts. Both modes default to an isolated host and a 30-second timeout.
-In-process cancellation waits for the function to return; it cannot force-stop
-or unload a running function. DLL standard-stream writes can interfere with
-in-process JSON output. Ordinary numeric returns are data; CER nonzero returns
-are failures. The independent x64 injection example is a controlled prototype,
-not a supported CLI execution mode or an implementation of target-resident CER.
-Its runtime validation was explicitly deferred; see [phase 4 evidence](phase4.md).
+Precompiled x64 DLLs support CER V1-V3 and declared Windows x64 C exports in
+`isolated`, `inproc`, and `injected` modes. Isolated/inproc CER calls may access
+x64 or x86 targets; injected execution requires an attached native x64 target.
+Ordinary C calls need no attachment in isolated/inproc mode. One-shot
+`dll run`/`dll call` commands and persistent `dll load`/`dll invoke` sessions
+share the same lifecycle. The default is isolated with a 30-second timeout.
+See [DLL calls](dll-calls.md) and [Phase 5](phase5.md) for ownership contracts.
 
-The `cpp` command compiles the same x64 C++17 DLL for both execution modes. Include `cer.hpp`, implement
+Isolated cancellation terminates and reaps the module host. Inproc and
+injected cancellation is cooperative: busy modules retain their resources
+until completion. Pending injected calls can be observed with `dll wait`
+without replaying the call. Inproc DLL standard-stream writes can interfere
+with JSON output. Ordinary numeric returns are data; CER nonzero returns
+are failures. The legacy controlled injection probe remains a regression
+fixture alongside the production injected mode.
+
+The `cpp` command compiles the same x64 C++17 DLL for all three execution modes.
+Include `cer.hpp`, implement
 `int run(const CeApiV1&)`, and use `CER_ENTRY(run)`. The SDK's typed read/write
 helpers preserve integer widths. Batch callbacks return one status per request.
 The scanner API supports the same typed predicates and paginated result addresses;
@@ -100,7 +108,7 @@ range, alignment, or worker overrides. Core Rust APIs expose the full options.
 `isolated` with Debug builds is the CLI default. Use `--profile release` for
 measurements and `--mode inproc` for direct calls in the main tool. Independent
 mode transfers registered symbols at startup; subsequent parent symbol changes
-do not propagate to an already-running worker. Both modes read and write the
+do not propagate to an already-running worker. All three modes read and write the
 actual target through the same Win32 implementation. C++ script cancellation
 must be checked via `should_stop` or cancellable API calls.
 
@@ -112,7 +120,7 @@ contract in [architecture](architecture.md).
 V1 ABI layouts and `CER_ENTRY` remain unchanged. V2 adds `CeSnapshotSpec`,
 `CeSnapshotResult`, `CeApiV2` and `CER_ENTRY_V2` for persistent capture. Native
 exact scan handles can seed fixed exact pools; general scan handles can seed
-fixed windows. Explicit scan recipes are required for rediscovery. Both hosts
+fixed windows. Explicit scan recipes are required for rediscovery. All three modes
 receive target width and use the same capture implementation. The isolated host
 also receives a startup copy of CT definitions, without enabling entries or
 running scripts. Lua and C++ capture definitions are documented in
@@ -120,8 +128,12 @@ running scripts. Lua and C++ capture definitions are documented in
 
 V3 appends JSON control, response handles and caller-buffer raw scan pages to V2.
 `CER_ENTRY_V3` supports extended scans, statistics, pointer operations and CT file
-export in both hosts. V1/V2 layouts and semantics are unchanged; new query modes
+export in all three modes. V1/V2 layouts and semantics are unchanged; new query modes
 are available through V3 rather than changing legacy numeric mode codes. C++
 uses an independent startup table copy and cannot edit the parent session table.
+Phase 6 adds the read-only `regions-query` operation through the existing V3
+callback, including raw Win32 fields and validity without changing ABI layouts.
+New snapshots use V3; V1/V2 snapshots remain readable and appendable. See
+[region metadata](phase6.md) for completeness and legacy-data semantics.
 Language differences follow the [Lua 5.4 compatibility notes](https://www.lua.org/manual/5.4/manual.html#8).
 There is no syntax retry, bytecode conversion or binary module ABI conversion.

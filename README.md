@@ -1,29 +1,49 @@
 # cheat-engine-in-rust
 
-A Windows user-mode process memory engine written in Rust. Phase 1 provides a
-64-bit CLI, memory scanning and writing, Cheat Table data support, Lua 5.3, and
-C++17 scripts that run either in the tool or in an isolated host process.
-Phase 2 adds persistent exact-result pools, candidate windows and complete memory
-ranges, each with fixed or rediscovered multi-frame sampling. CLI, Lua and C++ V2
-share the collector; offline Rust/Python readers verify, export and compare data.
-Phase 3 adds threshold/delta scans, explicit CE float rounding, raw result pages,
-V2 snapshots with V1 reading, persistent pointer maps and cross-session rescans,
-CT hierarchy/batch editing, and native ABI V3. One distribution includes vendored
-Lua 5.3.6 and 5.4.9, selected once at startup; the default remains 5.3.
-Phase 4 adds precompiled CER and ordinary C DLL calls. Phase 5 is implemented and
-has passed hosted Windows acceptance: persistent DLL sessions, native x64 target
-execution, and x86/x64 Auto Assembler with mixed Lua/ASM and shared CT lifecycle
-management. See [phase 5 usage and recovery](docs/phase5.md), the
+A Windows user-mode process memory engine written in Rust, with a 64-bit CLI for
+x86 and x64 targets. It provides typed memory scans and rescans, reads and writes,
+freezes, Cheat Table hierarchy and batch editing, persistent pointer maps, and
+cross-session pointer rescans. Multi-frame snapshots capture exact-result pools,
+candidate windows or complete memory ranges, with offline Rust/Python readers
+for verification, export and comparison.
+
+One distribution includes vendored Lua 5.3.6 and 5.4.9, selected once at startup;
+the default remains 5.3. C++17 scripts and precompiled CER/ordinary C DLLs support
+isolated, in-process and native x64 injected execution, including persistent DLL
+sessions. The documented x86/x64 Auto Assembler subset supports mixed Lua/ASM
+and shares activation, cleanup and recovery with Cheat Tables.
+
+See [phase 6 region metadata](docs/phase6.md),
+[DLL/AA usage and recovery](docs/phase5.md), the
 [AA compatibility list](docs/aa-compatibility.md), and the
-[recorded acceptance results](#phase-5-validation).
+[recorded acceptance results](#release-validation).
 
-## Release candidate 0.5.0-rc.1
+## Pre-release 0.6.2
 
-The first pre-release is being prepared as `0.5.0-rc.1`, covering the completed
-Phase 1-5 feature set. The intended distribution is one Windows x64 portable
-package with both Lua runtimes, both native hosts, the controlled test target,
-SDK, precompiled DLL examples, Lua/CT/AA examples, and documentation. Keep the
-companion executables and injected host beside `cer.exe`.
+`0.6.2` is being prepared as the next Windows x64 pre-release after
+[`v0.5.0-rc.1`](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/releases/tag/v0.5.0-rc.1).
+It includes the Phase 1-6 feature set, with these additions and fixes:
+
+- **Snapshot V3 region metadata:** full intersecting region boundaries, raw
+  Win32 memory attributes and explicit field validity. Fixed captures refresh
+  metadata each frame; region query gaps and unreadable sample bytes are reported
+  separately. Existing V1/V2 snapshots remain readable and appendable.
+- **Read-only region queries:** `regions-query` through the existing CER V3
+  callback and the C++ `cer::query_regions` helper, plus Rust/Python per-window
+  region lookups and exports. CER ABI V1-V3 layouts and CallSpec V1 stay compatible.
+- **Snapshot reader fixes:** consistent Rust/Python handling of unresolved WOW64
+  windows and cancellation checks while skipping unresolved capture selections,
+  with regression coverage for adjacent allocations and target exit.
+- **Injected-host load diagnostics:** failures identify the target PID, host DLL
+  path and process signature policy, and explain why the requested DLL entry's
+  logs or status files may be absent. See
+  [injected host load failures](docs/phase5.md#injected-host-load-failures).
+
+The portable package includes both Lua runtimes, both native hosts, the controlled
+test target, SDK, precompiled DLL examples (including `regions.dll`), Lua/CT/AA
+and Python examples, and documentation. Extract the whole package and keep
+`cer.exe`, `cer-lua54.exe`, `cer-script-host.exe` and `cer_injected_host.dll`
+together.
 
 The x64 controller supports x86 and x64 memory targets and the documented AA
 subset; target-resident DLL execution requires native x64. This candidate does
@@ -37,10 +57,14 @@ each desktop OS. Precompiled DLL calls and AA require no external compiler;
 require the x64 Visual C++ v14 runtime. The Python snapshot tools require Python
 3.11 or newer.
 
-Binary publication remains pending completion of the third-party notice bundle,
-versioned archives and checksums, and validation of the release-version binaries.
-The [acceptance results below](#phase-5-validation) identify the previously
-validated implementation revision; they do not certify newly versioned binaries.
+The `0.6.2` source and CI distribution have passed the
+[hosted acceptance below](#release-validation). Publication of the versioned
+download remains pending the final third-party notice bundle, release and
+validation archives, SHA-256 checksums, and verification of those final archives.
+The [0.6.2 release notes and publication record](docs/releases/0.6.2.md) track the
+planned assets and the evidence required for publication.
+Published downloads are listed on
+[GitHub Releases](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/releases).
 
 ## Build and verify
 
@@ -326,37 +350,43 @@ or resource release retains recovery state for `aa list` / `aa disable <ID>` and
 prevents silently discarding the session. See the
 [ownership and failure contract](docs/phase5.md#ownership-and-failure-behavior).
 
-## Phase 5 validation
+## Release validation
 
-The merged Phase 5 implementation at
-[`fb7d869`](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/commit/fb7d869ec64241a410ae536ada82b8c6353099c4)
-passed [master CI run 46934774963](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/46934774963).
-[PR CI run 46902150378](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/46902150378)
+The merged `0.6.2` implementation at
+[`ba2095b`](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/commit/ba2095ba28725fdbe8f35150323e7607d6e9d34e)
+passed [master CI run 47495017769](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/47495017769)
+on December 5, 2026, using GitHub-hosted Windows Server 2025.
+[PR CI run 47492180490](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/47492180490)
 also passed, including the scan comparison. Its tested merge commit
-[`98fb3c0`](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/commit/98fb3c0a990eef449bc6669f7fbdb7b874cbc8ed)
-has the same source tree as `fb7d869`
-(`b1c7a0b214a2be2c65507af1317bdc242ece912e`).
-These results predate the `0.5.0-rc.1` version and license metadata update.
-Candidate checks are available in the
-[Windows workflow](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/workflows/windows.yml).
+[`db2f6b6`](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/commit/db2f6b6b23a145b03b27002f9bce974c6bf07285)
+has the same source tree as `ba2095b`
+(`d45e0cb07fd6ff9c1bbbb725bb9e9f95c2b1dce9`).
+These runs include the `0.6.2` version update, Phase 6 metadata and reader fixes,
+and injected-host load diagnostics. Checks for subsequent revisions are available
+in the [Windows workflow](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/workflows/windows.yml).
 
 | Acceptance group | Recorded result |
 | --- | --- |
-| Workspace tests | 116 passed per Lua backend; 12 native tests run separately below. |
+| Workspace tests | 132 passed per Lua backend; 16 native tests run separately below. Formatting, Clippy and release builds also passed. |
 | Phase 4 DLL regression | 4 passed per backend. |
 | Phase 5 native acceptance | 8 passed per backend, including persistent DLL state, x64 injected CER/C calls, cancellation/disconnect handling, executed x86/x64 code caves, mixed Lua/ASM, CT activation and CLI cleanup. |
+| Phase 6 region metadata | 4 passed per backend, covering x64/WOW64 fixed and rediscovered captures through protection changes, decommit and release; isolated/inproc region queries for both target widths and injected queries for x64. |
+| Rust/Python snapshot readers | 12 capture combinations and 24 frames compared per backend across x64/x86; 5 offline region-metadata validation tests also passed per backend. |
 | Controlled x64 probe | All 5 success/failure/timeout/target-exit scenarios passed. |
-| Release package | Dual Lua, compiler-free DLL/AA execution, all three DLL modes, CER V1-V3, adjacent dependencies, paths with spaces, stdio/cwd/exit, Ctrl+C and companion validation passed. |
+| CI distribution | Static package inspection and dual Lua, compiler-free DLL/AA execution, all three DLL modes, CER V1-V3, adjacent dependencies, paths with spaces, stdio/cwd/exit, Ctrl+C and companion validation passed. |
 | Scan comparison | 15 scenario/size cells; no latest elapsed or matching-phase flags above 10% against the retained scan baseline. |
 
-Both runs retain `phase4-dll-*`, `phase5-runtime-*`, `phase4-probe-*` and
-`phase4-package-evidence` artifacts, plus the tested `cer-windows-x64` distribution.
-The PR run also retains `phase3-benchmarks` with environment details and raw
-JSON/CSV samples. Native acceptance logs and JSON bind results to the checkout
-SHA, run ID, backend and expected test count. See
-[reproduction and evidence](docs/phase5.md#reproduction-and-evidence) for the
-hosted scripts. The phase 4 injection prototype remains a controlled regression
-fixture alongside the production x64 injected mode.
+Both runs produced `phase4-dll-*`, `phase5-runtime-*`, `phase6-runtime-*`,
+`phase4-probe-*` and `phase4-package-evidence` artifacts, plus the tested
+`cer-windows-x64` distribution. The PR run also produced `phase3-benchmarks` with
+environment details and raw JSON/CSV samples. Native acceptance logs and JSON
+bind results to the checkout SHA, run ID, backend and expected test count. These
+results describe those CI builds; final download archives require their own
+packaging and checksum verification. See
+[phase 5 reproduction and evidence](docs/phase5.md#reproduction-and-evidence) and
+[phase 6 verification](docs/phase6.md#verification) for the hosted scripts.
+The phase 4 injection prototype remains a controlled regression fixture alongside
+the production x64 injected mode.
 
 ## Scope
 
