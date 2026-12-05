@@ -44,6 +44,34 @@ mode. The default mode remains isolated, with a 30-second default timeout.
 imported library names and CER entry presence without running a DLL. The ABI version
 is queried only in the execution host.
 
+### Injected host load failures
+
+Injected mode first loads `cer_injected_host.dll` beside `cer.exe` into the
+target, then connects the service and loads/invokes the requested DLL. A
+`LoadLibraryW failed in target` error at this first stage means the requested
+DLL entry has not run. Logs or status JSON written by that entry may therefore
+be absent; an existing status file may belong to an earlier run.
+
+The error identifies the target PID, injected host path and the target's
+`ProcessSignaturePolicy` flags. Enforced `MicrosoftSignedOnly`, `StoreSignedOnly`
+or `MitigationOptIn` flags reject unsigned DLLs; audit-only flags do not enforce
+that restriction. Chrome renderer processes can enforce such a policy even
+when opening the process and creating a remote thread succeed. Also check the
+target's access to the host DLL and its dependencies. See Microsoft's
+[signature policy documentation](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-process_mitigation_binary_signature_policy).
+
+The loader thread's zero exit value is not a Windows error number. The current
+bootstrap does not capture `GetLastError` on that target thread, and querying it
+in the controller or another thread cannot recover the loader's error. A failed
+policy query is reported separately and does not replace the original failure.
+
+For CER modules that only scan/read/write through CER APIs, `--mode isolated`
+runs the DLL in `cer-script-host.exe` while the API still addresses the attached
+target PID. It does not require loading either CER DLL into that target. This is
+an explicit execution-mode choice: it is unsuitable for modules that depend on
+target-local pointers, hooks, globals or other in-process behavior. CER does not
+automatically switch modes after a load failure.
+
 ## Timeouts and recovery
 
 | Mode | Timeout/cancellation | Safe unloading |
