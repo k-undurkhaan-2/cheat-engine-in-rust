@@ -147,7 +147,11 @@ impl State {
             }
             self.thread.take();
             self.phase = Phase::ReleaseOnly;
-            return Err(invalid("LoadLibraryW failed in target"));
+            return Err(invalid(loader_failure(
+                self.pid,
+                &self.host,
+                self.remote.signature_policy(),
+            )));
         }
         self.module = Some(
             module
@@ -199,6 +203,35 @@ impl State {
         Ok(true)
     }
 }
+fn loader_failure(pid: u32, host: &Path, signature_policy: Result<u32>) -> String {
+    let policy = match signature_policy {
+        Ok(flags) => {
+            let mut details = format!(
+                "target ProcessSignaturePolicy=0x{flags:08X} \
+                 (MicrosoftSignedOnly={}, StoreSignedOnly={}, MitigationOptIn={})",
+                flags & 1 != 0,
+                flags & 2 != 0,
+                flags & 4 != 0,
+            );
+            // Audit-only bits (3 and 4) do not prohibit unsigned images.
+            if flags & 7 != 0 {
+                details.push_str("; this policy blocks unsigned DLLs");
+            }
+            details
+        }
+        Err(error) => format!("target signature policy could not be queried: {error}"),
+    };
+    format!(
+        "LoadLibraryW failed in target PID {pid} while loading injected host {}; \
+         loader thread exit code=0 (not a Win32 error code); \
+         target GetLastError was not captured; {policy}. \
+         The requested DLL entry has not run, so its logs/status files may not exist. \
+         Check target access to the host DLL and its dependencies. \
+         For modules that use CER APIs without requiring execution inside the target, \
+         use --mode isolated.",
+        host.display()
+    )
+}
 fn same_path(a: &Path, b: &Path) -> bool {
     a.to_string_lossy()
         .trim_start_matches(r"\\?\")
@@ -217,5 +250,53 @@ impl Drop for InjectedOwner {
                 }
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loader_failure_identifies_host_and_enforced_signature_policy() {
+        let host = Path::new(r"C:\CER package\cer_injected_host.dll");
+        for (flags, expected) in [
+            (1, "MicrosoftSignedOnly=true"),
+            (2, "StoreSignedOnly=true"),
+            (4, "MitigationOptIn=true"),
+        ] {
+            let message = loader_failure(44712, host, Ok(flags));
+            assert!(message.contains("target PID 44712"));
+            assert!(message.contains(&host.display().to_string()));
+            assert!(message.contains(expected));
+            assert!(message.contains("blocks unsigned DLLs"));
+            assert!(message.contains("not a Win32 error code"));
+            assert!(message.contains("target GetLastError was not captured"));
+            assert!(message.contains("DLL entry has not run"));
+            assert!(message.contains("--mode isolated"));
+        }
+    }
+
+    #[test]
+    fn loader_failure_does_not_treat_audit_policy_as_enforcement() {
+        for flags in [0, 8, 16, 24] {
+            let message = loader_failure(42, Path::new("cer_injected_host.dll"), Ok(flags));
+            assert!(message.contains("MicrosoftSignedOnly=false"));
+            assert!(!message.contains("blocks unsigned DLLs"));
+        }
+    }
+
+    #[test]
+    fn policy_query_failure_preserves_the_loader_failure() {
+        let message = loader_failure(
+            42,
+            Path::new("cer_injected_host.dll"),
+            Err(invalid("policy query unavailable")),
+        );
+        assert!(message.starts_with("LoadLibraryW failed in target PID 42"));
+        assert!(
+            message.contains("signature policy could not be queried: policy query unavailable")
+        );
+        assert!(!message.contains("blocks unsigned DLLs"));
     }
 }

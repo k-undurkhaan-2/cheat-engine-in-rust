@@ -18,6 +18,7 @@ use windows_sys::Win32::{
         Memory::{
             MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAllocEx, VirtualFreeEx,
         },
+        SystemServices::PROCESS_MITIGATION_BINARY_SIGNATURE_POLICY,
         Threading::*,
     },
 };
@@ -62,6 +63,21 @@ impl Remote {
     }
     pub fn alive(&self) -> bool {
         unsafe { WaitForSingleObject(self.process.0, 0) == WAIT_TIMEOUT }
+    }
+    pub(crate) fn signature_policy(&self) -> Result<u32> {
+        let mut policy = PROCESS_MITIGATION_BINARY_SIGNATURE_POLICY::default();
+        if unsafe {
+            GetProcessMitigationPolicy(
+                self.process.0,
+                ProcessSignaturePolicy,
+                (&mut policy as *mut PROCESS_MITIGATION_BINARY_SIGNATURE_POLICY).cast(),
+                size_of::<PROCESS_MITIGATION_BINARY_SIGNATURE_POLICY>(),
+            )
+        } == 0
+        {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        Ok(unsafe { policy.Anonymous.Flags })
     }
     pub fn begin_thread(&self, entry: u64, argument: u64) -> Result<Handle> {
         let entry = Some(unsafe {

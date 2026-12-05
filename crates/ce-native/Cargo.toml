@@ -17,4 +17,4 @@ libloading = "0.9"
 libffi = "=5.3.0"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys.workspace = true
+windows-sys = { workspace = true, features = ["Win32_System_SystemServices"] }
