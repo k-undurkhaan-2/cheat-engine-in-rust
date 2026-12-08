@@ -192,6 +192,79 @@ fn global_symbol_operations_and_size_conflicts_are_explicit() {
     engine.disable(id, None, &Cancellation::default()).unwrap();
 }
 #[test]
+fn local_labels_cannot_shadow_managed_globals() {
+    for width in [4, 8] {
+        for hidden in [true, false] {
+            let memory = Memory::new(width);
+            let mut engine = engine(&memory);
+            let id = enable(&mut engine, "globalalloc(g,8)\ng:\ndq 42");
+            let address = engine.globals().unwrap()[0].allocation.address;
+            engine
+                .disable(
+                    id,
+                    hidden.then_some("unregistersymbol(g)"),
+                    &Cancellation::default(),
+                )
+                .unwrap();
+            let writes = memory.state.lock().unwrap().writes;
+            for registration in ["\nregistersymbol(g)", ""] {
+                let source = format!("label(G)\n10000:\ng:\ndb 1{registration}");
+                let error = engine
+                    .enable(&source, &source, &Cancellation::default())
+                    .unwrap_err();
+                assert!(error.message.contains("duplicate symbol: g"), "{error}");
+                let error = engine.check(&source, &Cancellation::default()).unwrap_err();
+                assert!(error.message.contains("duplicate symbol: g"), "{error}");
+                assert!(engine.list().is_empty());
+                assert_eq!(memory.state.lock().unwrap().writes, writes);
+                assert_eq!(memory.bytes(0x10000, 1), [0x90]);
+                assert_eq!(memory.bytes(address, 8), 0x42_u64.to_le_bytes());
+                let globals = engine.globals().unwrap();
+                assert_eq!(globals.len(), 1);
+                assert_eq!(globals[0].allocation.address, address);
+                assert_eq!(globals[0].registered, !hidden);
+            }
+            engine.clear_globals().unwrap();
+            let id = enable(&mut engine, "label(g)\n10000:\ng:\ndb 1\nregistersymbol(g)");
+            assert_eq!(engine.list()[0].symbols["g"], 0x10000);
+            engine.disable(id, None, &Cancellation::default()).unwrap();
+        }
+    }
+}
+#[test]
+fn disable_labels_cannot_shadow_managed_globals_in_saved_locals() {
+    for width in [4, 8] {
+        for hidden in [true, false] {
+            let memory = Memory::new(width);
+            let mut engine = engine(&memory);
+            let source = if hidden {
+                "globalalloc(g,8)\ng:\ndq 42\nunregistersymbol(g)"
+            } else {
+                "globalalloc(g,8)\ng:\ndq 42"
+            };
+            let id = enable(&mut engine, source);
+            let address = engine.globals().unwrap()[0].allocation.address;
+            let writes = memory.state.lock().unwrap().writes;
+            let disable = "label(G)\n10000:\ng:\ndb 1\nregistersymbol(g)";
+            let error = engine
+                .check_disable(id, disable, &Cancellation::default())
+                .unwrap_err();
+            assert!(error.message.contains("duplicate symbol: g"), "{error}");
+            let error = engine
+                .disable(id, Some(disable), &Cancellation::default())
+                .unwrap_err();
+            assert!(error.message.contains("duplicate symbol: g"), "{error}");
+            assert_eq!(engine.list()[0].state, ActivationState::Enabled);
+            assert_eq!(memory.state.lock().unwrap().writes, writes);
+            assert_eq!(memory.bytes(0x10000, 1), [0x90]);
+            assert_eq!(memory.bytes(address, 8), 0x42_u64.to_le_bytes());
+            assert_eq!(engine.globals().unwrap()[0].registered, !hidden);
+            engine.disable(id, None, &Cancellation::default()).unwrap();
+            engine.clear_globals().unwrap();
+        }
+    }
+}
+#[test]
 fn global_check_and_failed_initialization_release_or_retain_recoverable_resources() {
     let memory = Memory::new(8);
     let mut engine = engine(&memory);

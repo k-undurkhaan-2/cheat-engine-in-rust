@@ -412,7 +412,9 @@ pub(crate) fn prepare(
         }
     }
     for label in &parsed.labels {
-        if symbols.contains_key(label) && !seed.contains_key(label) {
+        // Hiding a global symbol does not release its name, including in saved locals.
+        if globals.contains_key(label) || (symbols.contains_key(label) && !seed.contains_key(label))
+        {
             return Err(diag(1, format!("duplicate symbol: {label}")));
         }
     }
