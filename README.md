@@ -19,13 +19,15 @@ See [Phase 7 Auto Assembler compatibility](docs/phase7.md),
 [AA compatibility list](docs/aa-compatibility.md), and the
 [recorded acceptance results](#release-validation).
 
-## Version 0.7.0 development
+## Version 0.7.0 pre-release preparation
 
 `0.7.0` extends the 0.6.2 baseline with shared AA allocations, instruction
 reassembly, alignment and static includes. CLI, Lua and CT activation share the
-implementation, saved include snapshots and recovery rules. New examples and
+implementation, saved include snapshots and recovery rules. Managed global names
+remain reserved after their symbols are hidden, preventing local labels from
+shadowing shared allocations. New examples, nested include fragments and
 iced-x86 notices ship in the portable package. See the
-[0.7.0 validation record](docs/releases/0.7.0.md) and
+[0.7.0 release notes and publication checklist](docs/releases/0.7.0.md) and
 [Phase 7 usage](docs/phase7.md).
 
 The release retains the Phase 1–6 feature set, including:
@@ -63,14 +65,17 @@ each desktop OS. Precompiled DLL calls and AA require no external compiler;
 require the x64 Visual C++ v14 runtime. The Python snapshot tools require Python
 3.11 or newer.
 
-The [historical 0.6.2 hosted acceptance below](#release-validation) remains the
-baseline. The [0.7.0 Windows acceptance run](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/48002987130)
-passed both Lua backends, Phase 4–7 suites and compiler-free package/Ctrl+C checks.
-The [0.7.0 validation record](docs/releases/0.7.0.md) identifies the verified source
-and the downloadable CI distribution.
-Versioned release publication requires final archives, checksums and explicit
-approval; development and CI distribution do not publish a GitHub release.
-Published downloads are listed on
+The merged `0.7.0` implementation passed
+[master Windows acceptance](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/48064197114),
+including both Lua backends, Phase 4–7 suites and compiler-free package/Ctrl+C
+checks. The [validation below](#release-validation) and
+[release record](docs/releases/0.7.0.md) identify the tested source, artifact
+digest and publication requirements.
+The planned portable asset is `cer-0.7.0-windows-x86_64-msvc.zip`, accompanied by
+a validation archive, signed `SHA256SUMS` and the signing public key. Final
+archives, a signed `v0.7.0` tag and publication remain pending. The current
+[CI distribution](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/48064197114/artifacts/16168574657)
+is an implementation-baseline build. Published downloads are listed on
 [GitHub Releases](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/releases).
 
 ## Build and verify
@@ -359,39 +364,46 @@ prevents silently discarding the session. See the
 
 ## Release validation
 
-The merged `0.6.2` implementation at
-[`ba2095b`](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/commit/ba2095ba28725fdbe8f35150323e7607d6e9d34e)
-passed [master CI run 47495017769](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/47495017769)
-on December 5, 2026, using GitHub-hosted Windows Server 2025.
-[PR CI run 47492180490](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/47492180490)
+The merged `0.7.0` implementation at
+[`8e3e205`](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/commit/8e3e205c498193cc2b873016e5cedb9dbdbb92f8)
+passed [master CI run 48064197114](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/48064197114)
+on December 8, 2026, using GitHub-hosted Windows Server 2025.
+[PR #11 CI run 48036161604](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/48036161604)
 also passed, including the scan comparison. Its tested merge commit
-[`db2f6b6`](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/commit/db2f6b6b23a145b03b27002f9bce974c6bf07285)
-has the same source tree as `ba2095b`
-(`d45e0cb07fd6ff9c1bbbb725bb9e9f95c2b1dce9`).
-These runs include the `0.6.2` version update, Phase 6 metadata and reader fixes,
-and injected-host load diagnostics. Checks for subsequent revisions are available
-in the [Windows workflow](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/workflows/windows.yml).
+[`aaf4403`](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/commit/aaf440354123d4c349657eb7d31c42ad9877162a)
+has the same source tree as `8e3e205`
+(`c92d7fc6974e49f58dad9ff91c24eda5205ccdfe`).
+Both runs include the managed-global label collision fix. Checks for subsequent
+revisions are available in the
+[Windows workflow](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/workflows/windows.yml).
 
 | Acceptance group | Recorded result |
 | --- | --- |
-| Workspace tests | 132 passed per Lua backend; 16 native tests run separately below. Formatting, Clippy and release builds also passed. |
+| Workspace tests | 157 passed per Lua backend; 21 native tests run separately below. Formatting, Clippy and release builds also passed. |
 | Phase 4 DLL regression | 4 passed per backend. |
 | Phase 5 native acceptance | 8 passed per backend, including persistent DLL state, x64 injected CER/C calls, cancellation/disconnect handling, executed x86/x64 code caves, mixed Lua/ASM, CT activation and CLI cleanup. |
 | Phase 6 region metadata | 4 passed per backend, covering x64/WOW64 fixed and rediscovered captures through protection changes, decommit and release; isolated/inproc region queries for both target widths and injected queries for x64. |
+| Phase 7 AA compatibility | 5 passed per backend, covering x86/x64 reassembly, shared allocations, alignment, include origins and saved dependencies, Lua/CT activation and cleanup. |
 | Rust/Python snapshot readers | 12 capture combinations and 24 frames compared per backend across x64/x86; 5 offline region-metadata validation tests also passed per backend. |
 | Controlled x64 probe | All 5 success/failure/timeout/target-exit scenarios passed. |
-| CI distribution | Static package inspection and dual Lua, compiler-free DLL/AA execution, all three DLL modes, CER V1-V3, adjacent dependencies, paths with spaces, stdio/cwd/exit, Ctrl+C and companion validation passed. |
+| CI distribution | Static package inspection and dual Lua, compiler-free DLL/AA execution, all three DLL modes, CER V1-V3, adjacent dependencies, paths with spaces, stdio/cwd/exit, Ctrl+C and companion validation passed. Phase 7 checks include extracted nested includes from another working directory, global pool cleanup and AA Ctrl+C cleanup. |
 | Scan comparison | 15 scenario/size cells; no latest elapsed or matching-phase flags above 10% against the retained scan baseline. |
 
 Both runs produced `phase4-dll-*`, `phase5-runtime-*`, `phase6-runtime-*`,
-`phase4-probe-*` and `phase4-package-evidence` artifacts, plus the tested
+`phase7-runtime-*`, `phase4-probe-*` and `phase4-package-evidence` artifacts, plus the tested
 `cer-windows-x64` distribution. The PR run also produced `phase3-benchmarks` with
 environment details and raw JSON/CSV samples. Native acceptance logs and JSON
 bind results to the checkout SHA, run ID, backend and expected test count. These
-results describe those CI builds; final download archives require their own
-packaging and checksum verification. See
-[phase 5 reproduction and evidence](docs/phase5.md#reproduction-and-evidence) and
-[phase 6 verification](docs/phase6.md#verification) for the hosted scripts.
+results describe those CI builds. The downloaded master artifact's SHA-256,
+all 141 extracted files and 38 required-file/PE checks were verified locally;
+the downloaded executables were not run locally. The
+[evidence index](docs/releases/0.7.0-validation.json) records the immutable build
+and artifact identities. Final download archives require their own packaging,
+manifest and signature verification. See the
+[publication checklist](docs/releases/0.7.0.md#publication-checklist),
+[phase 5 reproduction and evidence](docs/phase5.md#reproduction-and-evidence),
+[phase 6 verification](docs/phase6.md#verification) and
+[Phase 7 verification](docs/phase7.md#examples-and-verification) for the hosted scripts.
 The phase 4 injection prototype remains a controlled regression fixture alongside
 the production x64 injected mode.
 
