@@ -64,7 +64,10 @@ require the x64 Visual C++ v14 runtime. The Python snapshot tools require Python
 3.11 or newer.
 
 The [historical 0.6.2 hosted acceptance below](#release-validation) remains the
-baseline. Current 0.7.0 evidence is tracked independently in its validation record.
+baseline. The [0.7.0 Windows acceptance run](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/48002987130)
+passed both Lua backends, Phase 4–7 suites and compiler-free package/Ctrl+C checks.
+The [0.7.0 validation record](docs/releases/0.7.0.md) identifies the verified source
+and the downloadable CI distribution.
 Versioned release publication requires final archives, checksums and explicit
 approval; development and CI distribution do not publish a GitHub release.
 Published downloads are listed on

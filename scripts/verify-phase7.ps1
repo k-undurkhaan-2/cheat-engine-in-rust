@@ -12,11 +12,15 @@ try {
     & cargo test --locked -p ce-cli --no-default-features --features $Backend --test phase7_e2e -- --ignored --test-threads=1 --color never 2>&1 | Tee-Object -FilePath $log
     $code=$LASTEXITCODE
     $text=Get-Content -LiteralPath $log -Raw
-    $actual=0
-    if ($text -match 'test result: ok\. (\d+) passed; 0 failed; 0 ignored;') { $actual=[int]$Matches[1] }
-    $passed=$code -eq 0 -and $actual -eq 5
+    $actual=0; $passedTests=0; $failedTests=0; $ignoredTests=0
+    if ($text -match 'test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored;') {
+        $passedTests=[int]$Matches[1]; $failedTests=[int]$Matches[2]; $ignoredTests=[int]$Matches[3]
+        $actual=$passedTests+$failedTests
+    }
+    $passed=$code -eq 0 -and $actual -eq 5 -and $passedTests -eq 5 -and $failedTests -eq 0 -and $ignoredTests -eq 0
     [ordered]@{
         suite='phase7_e2e'; backend=$Backend; verified=$passed; exit_code=$code; expected_tests=5; actual_tests=$actual
+        passed_tests=$passedTests; failed_tests=$failedTests; ignored_tests=$ignoredTests
         runtime_executed=$true; source_revision=(& git rev-parse HEAD); run_id=$env:GITHUB_RUN_ID; run_attempt=$env:GITHUB_RUN_ATTEMPT
         architectures=@('x86','x64'); version='0.7.0'; features=@('globalalloc','reassemble','align','include')
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $EvidenceDirectory "runtime-$Backend.json") -Encoding utf8
