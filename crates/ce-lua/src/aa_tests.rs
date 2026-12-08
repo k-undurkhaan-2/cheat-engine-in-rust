@@ -5,6 +5,7 @@ struct Mock {
     bytes: Mutex<Vec<u8>>,
     protection: Mutex<PageProtection>,
     alive: AtomicBool,
+    allocations: Mutex<std::collections::BTreeSet<u64>>,
 }
 impl MemoryAccess for Mock {
     fn pid(&self) -> u32 {
@@ -48,6 +49,18 @@ impl MemoryAccess for Mock {
             .copy_from_slice(buffer);
         Ok(buffer.len())
     }
+    fn allocate(&self, size: usize, _: Option<u64>, _: PageProtection) -> Result<u64> {
+        let mut bytes = self.bytes.lock().unwrap();
+        let start = bytes.len();
+        bytes.resize(start + size.div_ceil(4096) * 4096, 0);
+        let address = 0x10000 + start as u64;
+        self.allocations.lock().unwrap().insert(address);
+        Ok(address)
+    }
+    fn release(&self, address: u64) -> Result<()> {
+        assert!(self.allocations.lock().unwrap().remove(&address));
+        Ok(())
+    }
     fn protection(&self, address: u64) -> Result<ProtectionRegion> {
         Ok(ProtectionRegion {
             base: address & !4095,
@@ -68,6 +81,7 @@ fn runtime() -> (LuaRuntime, Arc<Mock>) {
         bytes: Mutex::new(vec![0x90; 4096]),
         protection: Mutex::new(PageProtection(0x20)),
         alive: AtomicBool::new(true),
+        allocations: Mutex::default(),
     });
     (
         LuaRuntime::new(ScriptContext::new(memory.clone())).unwrap(),
@@ -208,4 +222,117 @@ fn mixed_diagnostics_reference_original_assembly_line() {
         .aa_check("[ENABLE]\n{$lua}\nreturn nil\n{$asm}\n10000:\ninvalid_opcode eax")
         .unwrap_err();
     assert!(error.to_string().contains("AA 6:"), "{error}");
+}
+
+#[test]
+fn include_snapshots_survive_edits_deletion_and_ct_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("table.ct");
+    std::fs::create_dir(dir.path().join("parts with spaces")).unwrap();
+    let fragment = dir.path().join("parts with spaces/restore.cea");
+    std::fs::write(&fragment, "10000:\ndb 77").unwrap();
+    let (mut r, memory) = runtime();
+    table(
+        &r,
+        "globalalloc(shared,8)\n[ENABLE]\nshared:\ndq 42\n10000:\ndb 1\n[DISABLE]\ninclude(\"parts with spaces/restore\")",
+    );
+    r.context.table.lock().unwrap().save(&path).unwrap();
+    *r.context.table.lock().unwrap() = CheatTable::load(&path).unwrap();
+    r.execute(
+        "record=getAddressList().getMemoryRecordByID(1); record.Active=true",
+        "activate CT",
+    )
+    .unwrap();
+    let global = r.aa_globals().unwrap()[0].allocation.address;
+    let elsewhere = tempfile::tempdir().unwrap();
+    r.context
+        .table
+        .lock()
+        .unwrap()
+        .save(elsewhere.path().join("copy.ct"))
+        .unwrap();
+    assert_eq!(
+        r.context.table.lock().unwrap().source_path().unwrap(),
+        std::fs::canonicalize(&path).unwrap()
+    );
+    std::fs::write(&fragment, "invalid_opcode").unwrap();
+    std::fs::remove_file(&fragment).unwrap();
+    r.execute("record.Active=false", "disable saved CT")
+        .unwrap();
+    assert_eq!(memory.bytes.lock().unwrap()[0], 0x77);
+    assert_eq!(r.aa_globals().unwrap()[0].allocation.address, global);
+    assert!(r.aa_list().unwrap().is_empty());
+    r.cleanup().unwrap();
+    assert!(memory.allocations.lock().unwrap().is_empty());
+}
+
+#[test]
+fn lua_autoassemble_uses_static_includes_and_shared_pool() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shared.cea");
+    std::fs::write(&path, "globalalloc(shared,8)\nshared:\ndq 42").unwrap();
+    let (mut r, memory) = runtime();
+    r.lua
+        .globals()
+        .set(
+            "script",
+            format!(
+                "[ENABLE]\ninclude(\"{}\")\n[DISABLE]\nshared:\ndq 99\nunregistersymbol(shared)",
+                path.display()
+            ),
+        )
+        .unwrap();
+    r.execute("syntaxcheck='saved'; assert(autoAssembleCheck(script)); assert(syntaxcheck=='saved'); local ok; ok,handle=autoAssemble(script); assert(ok,handle); address=getAddress('shared')", "Lua include").unwrap();
+    assert_eq!(r.aa_globals().unwrap().len(), 1);
+    std::fs::remove_file(path).unwrap();
+    r.execute(
+        "assert(autoAssemble(script,false,handle)); assert(readQword(address)==0x99)",
+        "Lua disable",
+    )
+    .unwrap();
+    assert!(!r.aa_globals().unwrap()[0].registered);
+    let id = r
+        .aa_enable("globalalloc(SHARED,8)\nregistersymbol(shared)")
+        .unwrap();
+    r.aa_disable(id.id).unwrap();
+    r.aa_clear_globals().unwrap();
+    assert!(memory.allocations.lock().unwrap().is_empty());
+}
+
+#[test]
+fn source_diagnostics_and_dynamic_include_rejection_precede_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("nested.cea"), "10000:\ninvalid_opcode").unwrap();
+    let (mut r, memory) = runtime();
+    let error = r
+        .aa_check_with_origin(
+            "include(nested)",
+            SourceOrigin::table(dir.path().join("test.ct"), 17),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("nested.cea:2:"), "{error}");
+    assert!(
+        error.contains("CT 17") && error.contains("included from"),
+        "{error}"
+    );
+    let error = r
+        .aa_enable("{$lua}\nside_effect=true\nreturn 'include(missing)'\n{$asm}")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("AA 2:") && error.contains("include"),
+        "{error}"
+    );
+    assert!(r.lua.globals().get::<bool>("side_effect").unwrap());
+    assert_eq!(memory.bytes.lock().unwrap()[0], 0x90);
+    assert!(r.aa_list().unwrap().is_empty());
+    // A pseudo-section inside Lua text must not make disable execute the enable block again.
+    let id = r
+        .aa_enable(
+            "{$lua}\nlocal text = [[\n[DISABLE]\n]]\nvisits=(visits or 0)+1\nreturn nil\n{$asm}",
+        )
+        .unwrap();
+    r.aa_disable(id.id).unwrap();
+    assert_eq!(r.lua.globals().get::<u32>("visits").unwrap(), 1);
 }

@@ -105,6 +105,8 @@ pub fn assemble_with_map(
             message: unsafe { CStr::from_ptr(out.error.as_ptr()) }
                 .to_string_lossy()
                 .into_owned(),
+            origin: None,
+            include_trace: Vec::new(),
         });
     }
     bytes.truncate(out.length);

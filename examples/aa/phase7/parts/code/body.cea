@@ -1,0 +1,4 @@
+// Re-encode the fixture's original mov eax,7 at the new instruction address.
+reassemble(fixture_code)
+add eax,#35
+ret

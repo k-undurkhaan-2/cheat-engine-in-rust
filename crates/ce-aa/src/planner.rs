@@ -22,6 +22,23 @@ pub(crate) struct Plan {
     pub protections: Vec<(u64, usize)>,
     pub locals: BTreeMap<String, u64>,
     pub publish: BTreeMap<String, u64>,
+    pub reads: Vec<crate::relocate::ReadDependency>,
+    pub global_publish: BTreeMap<String, u64>,
+    pub global_remove: BTreeSet<String>,
+}
+pub(crate) struct Resources<'a> {
+    pub private: &'a mut Vec<Allocation>,
+    pub globals: &'a BTreeMap<String, Allocation>,
+    pub created: &'a mut Vec<Allocation>,
+}
+pub(crate) fn within(
+    allocations: impl IntoIterator<Item = impl std::borrow::Borrow<Allocation>>,
+    address: u64,
+) -> bool {
+    allocations.into_iter().any(|a| {
+        let a = a.borrow();
+        address >= a.address && address < a.address + a.size as u64
+    })
 }
 pub(crate) fn diag(line: usize, error: impl std::fmt::Display) -> Diagnostic {
     Diagnostic::new(line, error.to_string())
@@ -192,10 +209,15 @@ pub(crate) fn prepare(
     external: &BTreeMap<String, u64>,
     source: &str,
     seed: &BTreeMap<String, u64>,
-    allocations: &mut Vec<Allocation>,
+    resources: Resources<'_>,
     disabling: bool,
     cancel: &Cancellation,
 ) -> AaResult<Plan> {
+    let Resources {
+        private: allocations,
+        globals,
+        created,
+    } = resources;
     let parsed = parse(source)?;
     let mut symbols = external.clone();
     symbols.extend(seed.clone());
@@ -280,16 +302,47 @@ pub(crate) fn prepare(
         };
         let n = line.number;
         match name.as_str() {
-            "alloc" => {
-                if disabling {
-                    return Err(diag(n, "alloc is not allowed during disable"));
-                }
+            "alloc" | "globalalloc" => {
+                let global = name == "globalalloc";
                 let key = identifier(&args[0], n)?;
-                if symbols.contains_key(&key) {
+                let size = bounded(number(&args[1], true, n)?, n)?;
+                if global
+                    && let Some(allocation) = globals
+                        .get(&key)
+                        .or_else(|| created.iter().find(|a| a.name == key))
+                {
+                    if allocation.size != size {
+                        return Err(diag(
+                            n,
+                            format!(
+                                "globalalloc {key} was declared with size {}, requested {size}",
+                                allocation.size
+                            ),
+                        ));
+                    }
+                    if external.get(&key).is_some_and(|a| *a != allocation.address) {
+                        return Err(diag(n, format!("global symbol {key} changed ownership")));
+                    }
+                    symbols.insert(key.clone(), allocation.address);
+                    owned.insert(key, allocation.address);
+                    continue;
+                }
+                if disabling {
+                    return Err(diag(n, "disable cannot create allocations"));
+                }
+                if symbols.contains_key(&key) || globals.contains_key(&key) {
                     return Err(diag(n, format!("duplicate symbol: {key}")));
                 }
-                let size = bounded(number(&args[1], true, n)?, n)?;
-                if allocations.iter().map(|a| a.size).sum::<usize>() + size > MAX_BYTES {
+                let total = if global {
+                    globals
+                        .values()
+                        .chain(created.iter())
+                        .map(|a| a.size)
+                        .sum::<usize>()
+                } else {
+                    allocations.iter().map(|a| a.size).sum()
+                };
+                if total + size > MAX_BYTES {
                     return Err(diag(n, "total allocation exceeds 16 MiB"));
                 }
                 let near = args
@@ -299,11 +352,16 @@ pub(crate) fn prepare(
                 let address = memory
                     .allocate(size, near, PageProtection::EXECUTE_READ_WRITE)
                     .map_err(|e| diag(n, e))?;
-                allocations.push(Allocation {
+                let allocation = Allocation {
                     name: key.clone(),
                     address,
                     size,
-                });
+                };
+                if global {
+                    created.push(allocation);
+                } else {
+                    allocations.push(allocation);
+                }
                 checked_range(&**memory, address, size).map_err(|e| diag(n, e))?;
                 if let Some(near) = near
                     && (address.abs_diff(near) > 0x7fff_0000
@@ -316,6 +374,12 @@ pub(crate) fn prepare(
             }
             "dealloc" => {
                 let key = identifier(&args[0], n)?;
+                if globals.contains_key(&key) || created.iter().any(|a| a.name == key) {
+                    return Err(diag(
+                        n,
+                        "dealloc cannot release globalalloc memory; use session global cleanup",
+                    ));
+                }
                 if !disabling || !allocations.iter().any(|a| a.name == key) {
                     return Err(diag(
                         n,
@@ -325,13 +389,19 @@ pub(crate) fn prepare(
             }
             "registersymbol" => {
                 let key = identifier(&args[0], n)?;
-                if !publish_names.insert(key) {
+                if !publish_names.insert(key.clone())
+                    && !globals.contains_key(&key)
+                    && !created.iter().any(|a| a.name == key)
+                {
                     return Err(diag(n, "duplicate registersymbol"));
                 }
             }
             "unregistersymbol" => {
                 let key = identifier(&args[0], n)?;
-                if !disabling || !seed.contains_key(&key) {
+                if !globals.contains_key(&key)
+                    && !created.iter().any(|a| a.name == key)
+                    && (!disabling || !seed.contains_key(&key))
+                {
                     return Err(diag(
                         n,
                         "unregistersymbol requires a symbol owned by this activation",
@@ -347,6 +417,7 @@ pub(crate) fn prepare(
         }
     }
     let mut copied = BTreeMap::new();
+    let mut relocated = BTreeMap::new();
     for line in &lines {
         if let Kind::Directive(name, args) = &line.kind
             && name == "readmem"
@@ -360,6 +431,28 @@ pub(crate) fn prepare(
             read_exact(&**memory, address, &mut bytes).map_err(|e| diag(line.number, e))?;
             copied.insert(line.number, bytes);
         }
+        if let Kind::Directive(name, args) = &line.kind
+            && name == "reassemble"
+        {
+            let address = eval(&args[0], &**memory, &symbols, line.number)?;
+            if within(created.iter(), address)
+                || (!disabling && within(allocations.iter(), address))
+            {
+                return Err(diag(
+                    line.number,
+                    "reassemble cannot read code allocated by this operation",
+                ));
+            }
+            relocated.insert(
+                line.number,
+                crate::relocate::RelocatedInstruction::read(
+                    &**memory,
+                    address,
+                    line.number,
+                    cancel,
+                )?,
+            );
+        }
     }
     let mut previous = Vec::new();
     let mut final_writes = None;
@@ -370,6 +463,7 @@ pub(crate) fn prepare(
         let mut allocation_end = None;
         let mut placed = BTreeSet::new();
         let mut next_symbols = symbols.clone();
+        let mut emitted = 0usize;
         for line in &lines {
             let n = line.number;
             if let Kind::Origin(text) = &line.kind {
@@ -386,6 +480,8 @@ pub(crate) fn prepare(
                     let origin = eval(text, &**memory, &next_symbols, n)?;
                     allocation_end = allocations
                         .iter()
+                        .chain(globals.values())
+                        .chain(created.iter())
                         .find(|a| origin >= a.address && origin < a.address + a.size as u64)
                         .map(|a| a.address + a.size as u64);
                     cursor = Some(origin);
@@ -393,7 +489,7 @@ pub(crate) fn prepare(
                 continue;
             }
             let emits = matches!(&line.kind, Kind::Instruction(_) | Kind::Data(_, _))
-                || matches!(&line.kind, Kind::Directive(name, _) if name == "nops" || name == "readmem");
+                || matches!(&line.kind, Kind::Directive(name, _) if matches!(name.as_str(), "nops" | "readmem" | "align" | "reassemble"));
             if !emits {
                 continue;
             }
@@ -415,9 +511,43 @@ pub(crate) fn prepare(
                 Kind::Directive(name, args) if name == "nops" => {
                     vec![0x90; bounded(eval(&args[0], &**memory, &lookup, n)?, n)?]
                 }
+                Kind::Directive(name, args) if name == "align" => {
+                    let literal = args[0].trim().to_ascii_lowercase();
+                    let unsigned = literal
+                        .strip_prefix("(int)")
+                        .or_else(|| literal.strip_prefix('#'))
+                        .or_else(|| literal.strip_prefix('$'))
+                        .or_else(|| literal.strip_prefix("0x"))
+                        .unwrap_or(&literal)
+                        .trim();
+                    let boundary = eval(&args[0], &**memory, &lookup, n)?;
+                    if boundary == 0 || unsigned.starts_with('-') {
+                        return Err(diag(n, "align boundary must be positive"));
+                    }
+                    let length = (boundary - address % boundary) % boundary;
+                    if length > MAX_BYTES as u64 {
+                        return Err(diag(n, "alignment padding exceeds 16 MiB"));
+                    }
+                    let fill = args
+                        .get(1)
+                        .map(|s| eval(s, &**memory, &lookup, n))
+                        .transpose()?
+                        .unwrap_or(0) as u8;
+                    vec![fill; length as usize]
+                }
+                Kind::Directive(name, _) if name == "reassemble" => {
+                    relocated[&n].encode(address)?
+                }
                 Kind::Directive(_, _) => copied[&n].clone(),
                 _ => unreachable!(),
             };
+            if bytes.is_empty() {
+                continue;
+            }
+            emitted += bytes.len();
+            if emitted > MAX_BYTES {
+                return Err(diag(n, "assembled bytes exceed 16 MiB"));
+            }
             checked_range(&**memory, address, bytes.len()).map_err(|e| diag(n, e))?;
             if allocation_end.is_some_and(|end| address.saturating_add(bytes.len() as u64) > end) {
                 return Err(diag(n, "code exceeds its allocation"));
@@ -436,9 +566,6 @@ pub(crate) fn prepare(
         if placed != parsed.labels {
             return Err(diag(1, "a declared label was never placed"));
         }
-        if writes.iter().map(|w| w.bytes.len()).sum::<usize>() > MAX_BYTES {
-            return Err(diag(1, "assembled bytes exceed 16 MiB"));
-        }
         if writes == previous && symbols == next_symbols {
             final_writes = Some(writes);
             break;
@@ -454,11 +581,16 @@ pub(crate) fn prepare(
         }
     }
     for write in &writes {
-        for allocation in allocations.iter() {
-            if write.address >= allocation.address
-                && write.address < allocation.address + allocation.size as u64
-                && write.address + write.bytes.len() as u64
-                    > allocation.address + allocation.size as u64
+        for allocation in allocations
+            .iter()
+            .chain(globals.values())
+            .chain(created.iter())
+        {
+            let end = write.address + write.bytes.len() as u64;
+            if write.address < allocation.address + allocation.size as u64
+                && end > allocation.address
+                && (write.address < allocation.address
+                    || end > allocation.address + allocation.size as u64)
             {
                 return Err(diag(write.line, "code exceeds its allocation"));
             }
@@ -483,6 +615,9 @@ pub(crate) fn prepare(
     }
     let mut publish = BTreeMap::new();
     for name in publish_names {
+        if globals.contains_key(&name) || created.iter().any(|a| a.name == name) {
+            continue;
+        }
         let address = symbols
             .get(&name)
             .ok_or_else(|| diag(1, format!("unresolved registered symbol: {name}")))?;
@@ -492,10 +627,43 @@ pub(crate) fn prepare(
         owned.insert(name.clone(), *address);
         publish.insert(name, *address);
     }
+    let mut global_publish = BTreeMap::new();
+    let mut global_remove = BTreeSet::new();
+    for line in &lines {
+        if let Kind::Directive(name, args) = &line.kind
+            && matches!(
+                name.as_str(),
+                "globalalloc" | "registersymbol" | "unregistersymbol"
+            )
+        {
+            let key = identifier(&args[0], line.number)?;
+            if let Some(allocation) = globals
+                .get(&key)
+                .or_else(|| created.iter().find(|a| a.name == key))
+            {
+                if external.get(&key).is_some_and(|a| *a != allocation.address) {
+                    return Err(diag(
+                        line.number,
+                        format!("global symbol {key} changed ownership"),
+                    ));
+                }
+                if name == "unregistersymbol" {
+                    global_publish.remove(&key);
+                    global_remove.insert(key);
+                } else {
+                    global_remove.remove(&key);
+                    global_publish.insert(key, allocation.address);
+                }
+            }
+        }
+    }
     Ok(Plan {
         writes,
         protections,
         locals: owned,
         publish,
+        reads: relocated.into_values().map(|r| r.dependency).collect(),
+        global_publish,
+        global_remove,
     })
 }

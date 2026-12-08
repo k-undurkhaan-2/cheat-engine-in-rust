@@ -13,16 +13,22 @@ isolated, in-process and native x64 injected execution, including persistent DLL
 sessions. The documented x86/x64 Auto Assembler subset supports mixed Lua/ASM
 and shares activation, cleanup and recovery with Cheat Tables.
 
-See [phase 6 region metadata](docs/phase6.md),
+See [Phase 7 Auto Assembler compatibility](docs/phase7.md),
+[phase 6 region metadata](docs/phase6.md),
 [DLL/AA usage and recovery](docs/phase5.md), the
 [AA compatibility list](docs/aa-compatibility.md), and the
 [recorded acceptance results](#release-validation).
 
-## Pre-release 0.6.2
+## Version 0.7.0 development
 
-`0.6.2` is being prepared as the next Windows x64 pre-release after
-[`v0.5.0-rc.1`](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/releases/tag/v0.5.0-rc.1).
-It includes the Phase 1-6 feature set, with these additions and fixes:
+`0.7.0` extends the 0.6.2 baseline with shared AA allocations, instruction
+reassembly, alignment and static includes. CLI, Lua and CT activation share the
+implementation, saved include snapshots and recovery rules. New examples and
+iced-x86 notices ship in the portable package. See the
+[0.7.0 validation record](docs/releases/0.7.0.md) and
+[Phase 7 usage](docs/phase7.md).
+
+The release retains the Phase 1–6 feature set, including:
 
 - **Snapshot V3 region metadata:** full intersecting region boundaries, raw
   Win32 memory attributes and explicit field validity. Fixed captures refresh
@@ -57,12 +63,10 @@ each desktop OS. Precompiled DLL calls and AA require no external compiler;
 require the x64 Visual C++ v14 runtime. The Python snapshot tools require Python
 3.11 or newer.
 
-The `0.6.2` source and CI distribution have passed the
-[hosted acceptance below](#release-validation). Publication of the versioned
-download remains pending the final third-party notice bundle, release and
-validation archives, SHA-256 checksums, and verification of those final archives.
-The [0.6.2 release notes and publication record](docs/releases/0.6.2.md) track the
-planned assets and the evidence required for publication.
+The [historical 0.6.2 hosted acceptance below](#release-validation) remains the
+baseline. Current 0.7.0 evidence is tracked independently in its validation record.
+Versioned release publication requires final archives, checksums and explicit
+approval; development and CI distribution do not publish a GitHub release.
 Published downloads are listed on
 [GitHub Releases](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/releases).
 
@@ -392,7 +396,7 @@ the production x64 injected mode.
 
 The current scope excludes GUI functionality, Linux, full CE Auto Assembler
 compatibility, x86 injection hosts, debugger/driver features and CER ABI V4.
-AA `loadlibrary`, `createthread`, `globalalloc`, C blocks and debugger controls
+AA `loadlibrary`, `createthread`, C blocks, conditional preprocessing and debugger controls
 are explicitly unsupported. Native x64 target execution and the documented
 x86/x64 AA subset are implemented.
 
@@ -402,4 +406,5 @@ Project-owned code is licensed under the [MIT License](LICENSE).
 Third-party components retain their own licenses. The vendored assembler
 revisions and license locations are listed in the
 [assembler provenance](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/blob/master/vendor/README.md).
-Portable packages include the AsmTK and AsmJit notices under `licenses/`.
+Portable packages include AsmTK, AsmJit, iced-x86 and its dependency notices under
+`licenses/`.

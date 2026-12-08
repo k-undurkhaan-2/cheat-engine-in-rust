@@ -1,4 +1,5 @@
 mod aa;
+pub use aa::SourceOrigin;
 #[cfg(test)]
 mod aa_tests;
 mod objects;

@@ -1,0 +1,6 @@
+// Disable retains shared_counter and its contents until session cleanup.
+globalalloc(shared_counter,16)
+[ENABLE]
+shared_counter:
+dq 2A
+[DISABLE]

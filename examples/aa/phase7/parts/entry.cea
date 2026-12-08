@@ -1,0 +1,8 @@
+label(body)
+shared_code:
+db 90
+align(10,CC)
+body:
+include(code/body)
+fixture_code:
+jmp body

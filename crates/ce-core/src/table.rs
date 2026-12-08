@@ -2,7 +2,7 @@ use crate::{AddressExpr, Result, ValueType, invalid};
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
+    path::{Path, PathBuf},
     sync::OnceLock,
 };
 use xmltree::{Element, XMLNode};
@@ -11,6 +11,7 @@ use xmltree::{Element, XMLNode};
 pub struct CheatTable {
     root: Element,
     index: OnceLock<std::result::Result<TableIndex, String>>,
+    source_path: Option<PathBuf>,
 }
 #[derive(Clone)]
 struct TableIndex {
@@ -63,6 +64,7 @@ impl Default for CheatTable {
         Self {
             root,
             index: OnceLock::new(),
+            source_path: None,
         }
     }
 }
@@ -87,7 +89,13 @@ impl CheatTable {
         result
     }
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
-        Self::parse(&std::fs::read_to_string(path)?)
+        let path = std::fs::canonicalize(path)?;
+        let mut table = Self::parse(&std::fs::read_to_string(&path)?)?;
+        table.source_path = Some(path);
+        Ok(table)
+    }
+    pub fn source_path(&self) -> Option<&Path> {
+        self.source_path.as_deref()
     }
     pub fn parse(xml: &str) -> Result<Self> {
         if xml.contains("<!DOCTYPE") || xml.contains("<!ENTITY") {
@@ -100,6 +108,7 @@ impl CheatTable {
         let table = Self {
             root,
             index: OnceLock::new(),
+            source_path: None,
         };
         let records = table.records()?;
         let mut ids = std::collections::BTreeSet::new();

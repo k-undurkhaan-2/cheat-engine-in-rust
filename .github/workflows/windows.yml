@@ -73,6 +73,20 @@ jobs:
             target/phase6/runtime-*.log
             target/phase6/runtime-*.json
           if-no-files-found: warn
+      - name: Run phase 7 AA compatibility acceptance
+        if: ${{ !cancelled() && steps.dll-fixtures.outcome == 'success' }}
+        timeout-minutes: 8
+        shell: pwsh
+        run: ./scripts/verify-phase7.ps1 -Backend ${{ matrix.lua }}
+      - name: Preserve phase 7 runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase7-runtime-${{ matrix.lua }}
+          path: |
+            target/phase7/runtime-*.log
+            target/phase7/runtime-*.json
+          if-no-files-found: warn
       - name: Preserve DLL runtime evidence
         if: always()
         uses: actions/upload-artifact@v4

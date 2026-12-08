@@ -1,0 +1,158 @@
+# Phase 7: Auto Assembler compatibility (0.7.0)
+
+Phase 7 starts at `ba6ba033c536a6df34a424ba0a3b41ebfe153ad7` (0.6.2) and adds
+`globalalloc`, `reassemble`, `align`, and static `include`. The CLI, Lua
+`autoAssemble` / `autoAssembleCheck`, and CT activation use the same coordinator
+and engine. CER ABI V1–V3, CallSpec V1, and the CT file format are unchanged.
+
+## Shared allocations
+
+`globalalloc(name,size[,near])` allocates session-owned memory and automatically
+registers its case-insensitive name. Size follows `alloc`: decimal unless a
+numeric prefix/cast overrides it. The same name and exact size reuse the original
+address. A different size, an unmanaged name, or changed symbol ownership fails.
+The optional near address only selects the first allocation; reuse does not move
+it or waive instruction displacement checks. The pool is bounded to 16 MiB of
+requested bytes across all its allocations.
+
+```text
+globalalloc(shared_counter,16)
+[ENABLE]
+shared_counter:
+dq 2A
+[DISABLE]
+```
+
+Disabling this script retains the address, bytes and default symbol. Successful
+AA writes in a global range are session data. They do not belong to one
+activation's persistent patch journal. Explicit DISABLE writes still run; a
+failed operation retains conditional restoration and refuses to overwrite bytes
+changed afterward by the target. Private allocations and original target memory
+retain the existing activation journals and conflict checks. New private/global
+code is written and flushed before any outside entry patch is installed.
+
+`registersymbol` is idempotent for a managed global. `unregistersymbol` hides its
+name without freeing memory. A later `globalalloc` republishes the same address.
+`dealloc` only accepts the current activation's private allocations and diagnoses
+global names. A common-preamble `globalalloc` can reuse a pool entry in DISABLE,
+but cannot allocate a missing entry there. Check mode may allocate temporarily;
+it never publishes names, writes existing globals, or retains successful new
+allocations. Failed rollback/release remains visible and retryable.
+
+```text
+aa globals
+aa disable <activation-id>
+aa globals clear
+```
+
+`aa list` retains its existing JSON structure. `aa globals` reports name, address,
+requested size, target identity, publication status, state and last error.
+`aa globals clear` requires no active activation or unfinished activation
+recovery. Recover those first with `aa disable <id>`. A failed pool release stays
+listed; retry `aa globals clear`. Exit, target replacement and CT replacement
+clean activations before the pool. Cleanup failure preserves the session for
+retry. If the original target has exited, cleanup only removes local records.
+
+## Reassembly and alignment
+
+`reassemble(address)` reads one existing x86/x64 instruction and encodes it at
+the current output address. Relative branch/call targets and RIP/EIP memory
+targets are preserved. Ordinary jmp/jcc use near encodings; loop/jcxz variants
+keep their native short ranges. Encoding failures never introduce trampolines,
+scratch-register sequences or far-branch expansion. `readmem` still copies bytes
+without relocation.
+
+Source addresses accept numbers, module expressions, resolved symbols and AOB
+results. They cannot read a new allocation from the same operation. The planner
+reads at most 15 bytes incrementally, stopping at the end of the instruction, so
+an unreadable following page does not invalidate a complete instruction. It
+caches the decoded instruction across layout iterations and rechecks the source
+bytes before committing writes. Invalid/truncated instructions, overflowing
+addresses and out-of-range displacements include source locations.
+
+`align boundary [fill]` and `align(boundary[,fill])` pad from the current address
+to the next positive multiple of boundary. Both values use AA hexadecimal
+defaults; fill defaults to `00` and keeps its low eight bits. Non-power-of-two
+boundaries are supported. Already aligned addresses emit no bytes. Padding
+participates in layout convergence, allocation bounds, overlap and the 16 MiB
+output limit; zero boundaries and address overflow fail.
+
+The locked `iced-x86 = 1.22.0` dependency only enables `std`, `decoder`, `encoder`,
+and `instr_info`. Ordinary text assembly continues through AsmTK/AsmJit. The
+distribution includes the iced MIT license and its dependency notices, and needs
+no external decoder, assembler or compiler at runtime.
+
+## Static includes and source locations
+
+`include(path)` accepts a literal path, optionally quoted. A missing extension
+adds `.cea`. An AA file resolves relative paths from its directory; a CT record
+uses the loaded CT file's directory. Nested includes use the included file's
+directory. Anonymous text, including Lua `autoAssemble` arguments, uses the
+session's captured startup directory. Absolute paths are read as specified.
+There are no executable-directory or other implicit search paths.
+
+Fragments may contain AA definitions, labels, instructions and nested includes,
+but no ENABLE/DISABLE sections or Lua/ASM markers. Includes expand before any
+Lua executes, capturing dependencies from the common, ENABLE and DISABLE parts.
+Disable uses this snapshot even after dependencies are edited/deleted or the
+working directory changes. Saving the CT elsewhere does not rebase the loaded
+table or its active snapshot. In-memory CT parsing has no file origin.
+
+Comments and quoted strings, including Lua long strings/comments, do not expand
+fake includes. Canonical paths detect cycles; depth is limited to 32 and expanded
+source to 1 MiB. `define` is not applied to filenames. An include returned by an
+embedded Lua block is rejected. Lua can construct a complete text containing a
+static include and pass it to `autoAssemble`.
+
+The Rust `SourceDocument` retains original text, origin, expanded text and line
+mapping. `Diagnostic` retains `line`, `column`, and `message`, adding optional
+`origin` and `include_trace`. Anonymous diagnostics keep the prior format.
+Generated Lua assembly is attributed to its Lua block. `LuaRuntime` adds
+`aa_enable_with_origin`, `aa_check_with_origin`, `aa_globals`, and
+`aa_clear_globals`; existing text entry points remain available. `syntaxcheck`
+is set temporarily and restored, but arbitrary Lua side effects are not rolled
+back by check or failed activation.
+
+## Examples and verification
+
+The portable package includes [shared data](../examples/aa/phase7/shared.cea),
+[reassembly/alignment/nested includes](../examples/aa/phase7/reassemble.cea),
+[Lua reuse](../examples/aa/phase7/shared.lua), and
+[CT records](../examples/aa/phase7/compatibility.ct), with all fragment files.
+The code example targets only `cer-test-target --aa-fixture`: register
+`fixture_code` from its JSON `code` address before activation. It changes the
+fixture's return value from 7 to 42, and disable restores 7.
+
+```text
+attach <fixture-pid>
+symbol fixture_code 0x<fixture-code-address>
+aa check "<absolute-package-path>/examples/aa/phase7/reassemble.cea"
+aa enable "<absolute-package-path>/examples/aa/phase7/reassemble.cea"
+aa list
+aa globals
+aa disable <activation-id>
+aa globals clear
+```
+
+For the Lua example from another working directory, set `CER_PHASE7_EXAMPLES`
+to the absolute `examples/aa/phase7` directory before starting the session.
+CT-relative includes need no such setting.
+
+Local checks use mock memory and encoded bytes only: format, Clippy, workspace
+unit tests and builds. Native generated code executes exclusively on owned x86
+and x64 fixtures in GitHub-hosted Windows acceptance. The independent
+`phase7_e2e` suite has **5 tests per Lua backend**, spanning relocation, shared
+data, alignment, Lua/CT snapshots, CLI file origins, command EOF, CT/target
+replacement and target exit. `scripts/verify-phase7.ps1` records source SHA, CI
+run/attempt, backend, architectures, expected/actual counts and verdict.
+
+The package suite additionally extracts the distribution archive, runs shipped
+nested dependencies from a different directory with compilers absent from PATH,
+and checks `aa run` Ctrl+C cleanup for Lua 5.3 and 5.4. Phase 4–6 suites remain in
+the Windows workflow. Hosted evidence is attached to each workflow run as
+`phase7-runtime-lua53`, `phase7-runtime-lua54`, and `phase4-package-evidence`.
+See [0.7.0 validation record](releases/0.7.0.md) for verified run identities.
+
+Compatibility references and deliberate CE differences are recorded in the
+[AA compatibility table](aa-compatibility.md). Threads, library loading, C blocks
+and conditional preprocessing remain outside this increment.

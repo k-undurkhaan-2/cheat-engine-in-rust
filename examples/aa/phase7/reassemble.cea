@@ -1,0 +1,7 @@
+// For cer-test-target --aa-fixture. Register fixture_code from its JSON output.
+globalalloc(shared_code,256,fixture_code)
+[ENABLE]
+assert(fixture_code,B8 07 00 00 00 C3)
+include(parts/entry)
+[DISABLE]
+include(parts/restore)
