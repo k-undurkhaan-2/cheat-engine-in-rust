@@ -1,0 +1,3 @@
+globalalloc(shared_counter,16)
+shared_counter:
+dq 2A

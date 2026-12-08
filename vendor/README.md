@@ -13,3 +13,13 @@ Build requirements: MSVC C++ toolchain and CMake 3.31 or newer.
 The native build uses C++20 and adapts a build-directory copy of AsmTK for the pinned
 AsmJit API: `Support` becomes `axl`; removed MPX registers and HLE prefixes are rejected.
 No upstream snapshot is modified, and no alternative revision is downloaded.
+
+## Rust instruction relocation
+
+`iced-x86 = 1.22.0` is fetched through the locked Cargo dependency graph and
+statically linked with only `std`, `decoder`, `encoder`, and `instr_info` enabled.
+Its crate records upstream revision `cae65b1e90451f22c65f580d4acc752c8a486754`.
+The unchanged MIT notice in `licenses/iced-x86-LICENSE.txt` comes from
+<https://github.com/icedland/iced/blob/v1.22.0/LICENSE.txt>.
+`lazy_static 1.5.1` is its locked transitive dependency; its MIT and Apache-2.0
+notices are retained alongside that notice. No decoder DLL is required at runtime.

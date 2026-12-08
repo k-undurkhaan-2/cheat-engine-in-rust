@@ -22,6 +22,9 @@ try {
     Copy-Item -LiteralPath 'vendor/asmtk/LICENSE.md' -Destination (Join-Path $notices 'AsmTK-LICENSE.md')
     Copy-Item -LiteralPath 'vendor/asmjit/LICENSE.md' -Destination (Join-Path $notices 'AsmJit-LICENSE.md')
     Copy-Item -LiteralPath 'vendor/README.md' -Destination (Join-Path $notices 'assembler-provenance.md')
+    foreach ($file in (Get-ChildItem -LiteralPath 'vendor/licenses' -File)) {
+        Copy-Item -LiteralPath $file.FullName -Destination $notices -Force
+    }
     foreach ($name in @('README.md', 'LICENSE')) {
         if (Test-Path -LiteralPath $name) { Copy-Item -LiteralPath $name -Destination $Output }
     }

@@ -1,6 +1,10 @@
 use super::*;
-use ce_aa::{ActivationHandle, ActivationInfo, ActivationState, Diagnostic, Engine};
+pub use ce_aa::SourceOrigin;
+use ce_aa::{
+    ActivationHandle, ActivationInfo, ActivationState, Diagnostic, Engine, SourceDocument,
+};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 #[derive(Clone)]
 pub(crate) struct Coordinator {
@@ -8,10 +12,12 @@ pub(crate) struct Coordinator {
     records: Arc<Mutex<BTreeMap<u32, ActivationHandle>>>,
     busy: Arc<Mutex<BTreeSet<u32>>>,
     cleaning: Arc<std::sync::atomic::AtomicBool>,
+    documents: Arc<Mutex<BTreeMap<u64, Arc<SourceDocument>>>>,
+    working_directory: PathBuf,
 }
 impl Coordinator {
-    fn new(context: &ScriptContext) -> Self {
-        Self {
+    fn new(context: &ScriptContext) -> Result<Self> {
+        Ok(Self {
             engine: Arc::new(Mutex::new(Engine::new(
                 context.memory.clone(),
                 context.symbols.clone(),
@@ -19,7 +25,9 @@ impl Coordinator {
             records: Arc::default(),
             busy: Arc::default(),
             cleaning: Arc::default(),
-        }
+            documents: Arc::default(),
+            working_directory: std::env::current_dir()?,
+        })
     }
 }
 #[derive(Clone)]
@@ -28,6 +36,7 @@ impl mlua::UserData for DisableInfo {}
 struct Expansion {
     text: String,
     origins: Vec<usize>,
+    document: Arc<SourceDocument>,
 }
 impl Expansion {
     fn diagnostic(&self, mut error: Diagnostic) -> Error {
@@ -36,7 +45,7 @@ impl Expansion {
             .get(error.line.saturating_sub(1))
             .copied()
             .unwrap_or(error.line);
-        Error::Script(error.to_string())
+        Error::Script(self.document.diagnostic(error).to_string())
     }
 }
 fn coordinator(lua: &Lua) -> mlua::Result<Coordinator> {
@@ -44,8 +53,15 @@ fn coordinator(lua: &Lua) -> mlua::Result<Coordinator> {
         .map(|v| v.clone())
         .ok_or_else(|| lua_error("AA coordinator unavailable"))
 }
-fn expand(lua: &Lua, source: &str, enable: bool, syntaxcheck: bool) -> Result<Expansion> {
-    let selected = ce_aa::section(source, enable).map_err(|e| Error::Script(e.to_string()))?;
+fn expand(
+    lua: &Lua,
+    document: Arc<SourceDocument>,
+    enable: bool,
+    syntaxcheck: bool,
+) -> Result<Expansion> {
+    let selected = ce_aa::section(&document.text, enable)
+        .map_err(|e| Error::Script(document.diagnostic(e).to_string()))?;
+    let markers = ce_aa::language_markers(&selected);
     let previous: Value = lua
         .globals()
         .get("syntaxcheck")
@@ -57,6 +73,7 @@ fn expand(lua: &Lua, source: &str, enable: bool, syntaxcheck: bool) -> Result<Ex
         let mut expansion = Expansion {
             text: String::new(),
             origins: Vec::new(),
+            document: document.clone(),
         };
         let mut lua_mode = false;
         let mut block = String::new();
@@ -67,7 +84,14 @@ fn expand(lua: &Lua, source: &str, enable: bool, syntaxcheck: bool) -> Result<Ex
                 return Ok(());
             }
             let code = format!("{}{}", "\n".repeat(first - 1), block);
-            let result = lua.load(&code).set_name("AA Lua block").eval::<Value>()?;
+            let location = document.location(first);
+            let result = lua
+                .load(&code)
+                .set_name(format!(
+                    "AA Lua block at {}:{}",
+                    location.origin, location.line
+                ))
+                .eval::<Value>()?;
             match result {
                 Value::Nil => (),
                 Value::String(text) => {
@@ -84,12 +108,11 @@ fn expand(lua: &Lua, source: &str, enable: bool, syntaxcheck: bool) -> Result<Ex
             Ok(())
         };
         for (index, line) in selected.lines().enumerate() {
-            let marker = line.trim().to_ascii_lowercase();
-            if matches!(marker.as_str(), "{$lua}" | "{$asm}") {
+            if let Some(mode) = markers[index] {
                 if lua_mode {
                     flush(&mut block, first, &mut expansion)?;
                 }
-                lua_mode = marker == "{$lua}";
+                lua_mode = mode;
                 first = index + 2;
                 expansion.text.push('\n');
                 expansion.origins.push(index + 1);
@@ -116,17 +139,35 @@ fn expand(lua: &Lua, source: &str, enable: bool, syntaxcheck: bool) -> Result<Ex
     Ok(output)
 }
 fn enable(lua: &Lua, context: &ScriptContext, source: &str) -> Result<ActivationHandle> {
+    enable_with_origin(lua, context, source, SourceOrigin::default())
+}
+fn enable_with_origin(
+    lua: &Lua,
+    context: &ScriptContext,
+    source: &str,
+    origin: SourceOrigin,
+) -> Result<ActivationHandle> {
     let state = coordinator(lua).map_err(|e| Error::Script(e.to_string()))?;
     if state.cleaning.load(std::sync::atomic::Ordering::Acquire) {
         return Err(invalid("cannot enable scripts during session cleanup"));
     }
-    let expanded = expand(lua, source, true, false)?;
-    state
+    let document = Arc::new(
+        SourceDocument::load(source, origin, &state.working_directory)
+            .map_err(|e| Error::Script(e.to_string()))?,
+    );
+    let expanded = expand(lua, document.clone(), true, false)?;
+    let handle = state
         .engine
         .lock()
         .map_err(|_| invalid("AA lock"))?
         .enable(source, &expanded.text, &context.cancel)
-        .map_err(|e| expanded.diagnostic(e))
+        .map_err(|e| expanded.diagnostic(e))?;
+    state
+        .documents
+        .lock()
+        .map_err(|_| invalid("AA documents lock"))?
+        .insert(handle.id, document);
+    Ok(handle)
 }
 fn disable(lua: &Lua, context: &ScriptContext, handle: ActivationHandle) -> Result<()> {
     let state = coordinator(lua).map_err(|e| Error::Script(e.to_string()))?;
@@ -142,16 +183,24 @@ fn disable(lua: &Lua, context: &ScriptContext, handle: ActivationHandle) -> Resu
                 .any(|s| s.handle == handle && s.state == ActivationState::RecoveryRequired),
         )
     };
-    let Some(source) = source else {
+    let Some(_) = source else {
         return Ok(());
     };
     let cleanup = Cancellation::default();
     context.cancel.with_override(&cleanup, || {
-        let has_disable = source
-            .lines()
-            .any(|s| s.trim().eq_ignore_ascii_case("[disable]"));
-        let expanded = if context.memory.is_alive() && !recovering && has_disable {
-            Some(expand(lua, &source, false, false)?)
+        let expanded = if context.memory.is_alive() && !recovering {
+            let document = state
+                .documents
+                .lock()
+                .map_err(|_| invalid("AA documents lock"))?
+                .get(&handle.id)
+                .cloned()
+                .ok_or_else(|| invalid("AA source snapshot unavailable"))?;
+            if document.has_disable_section() {
+                Some(expand(lua, document, false, false)?)
+            } else {
+                None
+            }
         } else {
             None
         };
@@ -164,7 +213,13 @@ fn disable(lua: &Lua, context: &ScriptContext, handle: ActivationHandle) -> Resu
                 expanded
                     .as_ref()
                     .map_or_else(|| Error::Script(e.to_string()), |s| s.diagnostic(e.clone()))
-            })
+            })?;
+        state
+            .documents
+            .lock()
+            .map_err(|_| invalid("AA documents lock"))?
+            .remove(&handle.id);
+        Ok(())
     })
 }
 pub(crate) fn activate(lua: &Lua, context: &ScriptContext, id: u32, value: bool) -> Result<()> {
@@ -205,7 +260,14 @@ pub(crate) fn activate(lua: &Lua, context: &ScriptContext, id: u32, value: bool)
                 .into_iter()
                 .map(|r| r.handle.id)
                 .collect();
-            let result = enable(lua, context, &source);
+            let origin = context
+                .table
+                .lock()
+                .map_err(|_| invalid("table lock"))?
+                .source_path()
+                .map(|path| SourceOrigin::table(path, id))
+                .unwrap_or_default();
+            let result = enable_with_origin(lua, context, &source, origin);
             let handle = match &result {
                 Ok(handle) => Some(*handle),
                 Err(_) => state
@@ -282,7 +344,7 @@ pub(crate) fn before_edit(
     Ok(())
 }
 pub(crate) fn register(lua: &Lua, context: ScriptContext) -> mlua::Result<()> {
-    lua.set_app_data(Coordinator::new(&context));
+    lua.set_app_data(Coordinator::new(&context).map_err(lua_error)?);
     let ctx = context.clone();
     lua.globals().set("autoAssemble", lua.create_function(move |lua, (text, targetself, info): (String, Option<bool>, Option<mlua::AnyUserData>)| {
         if targetself.unwrap_or(false) { return Ok((false, Value::String(lua.create_string("targetself=true is unsupported")?))); }
@@ -314,12 +376,47 @@ pub(crate) fn register(lua: &Lua, context: ScriptContext) -> mlua::Result<()> {
     )
 }
 fn check(lua: &Lua, context: &ScriptContext, text: &str, enabling: bool) -> Result<()> {
-    let expanded = expand(lua, text, enabling, true)?;
+    check_with_origin(lua, context, text, enabling, SourceOrigin::default())
+}
+fn check_with_origin(
+    lua: &Lua,
+    context: &ScriptContext,
+    text: &str,
+    enabling: bool,
+    origin: SourceOrigin,
+) -> Result<()> {
     let state = coordinator(lua).map_err(|e| Error::Script(e.to_string()))?;
+    let active = if enabling {
+        None
+    } else {
+        state
+            .engine
+            .lock()
+            .map_err(|_| invalid("AA lock"))?
+            .list()
+            .into_iter()
+            .find(|a| a.source == text)
+    };
+    let saved = active
+        .as_ref()
+        .and_then(|a| state.documents.lock().ok()?.get(&a.handle.id).cloned());
+    let document = match saved {
+        Some(doc) => doc,
+        None => Arc::new(
+            SourceDocument::load(text, origin, &state.working_directory)
+                .map_err(|e| Error::Script(e.to_string()))?,
+        ),
+    };
+    let expanded = expand(lua, document, enabling, true)?;
     let mut engine = state.engine.lock().map_err(|_| invalid("AA lock"))?;
-    if !enabling && let Some(active) = engine.list().into_iter().find(|a| a.source == text) {
+    if let Some(active) = active {
         return engine
             .check_disable(active.handle, &expanded.text, &context.cancel)
+            .map_err(|e| expanded.diagnostic(e));
+    }
+    if !enabling {
+        return engine
+            .check_inactive_disable(&expanded.text, &context.cancel)
             .map_err(|e| expanded.diagnostic(e));
     }
     engine
@@ -327,6 +424,16 @@ fn check(lua: &Lua, context: &ScriptContext, text: &str, enabling: bool) -> Resu
         .map_err(|e| expanded.diagnostic(e))
 }
 impl LuaRuntime {
+    pub fn aa_enable_with_origin(
+        &mut self,
+        source: &str,
+        origin: SourceOrigin,
+    ) -> Result<ActivationHandle> {
+        enable_with_origin(&self.lua, &self.context, source, origin)
+    }
+    pub fn aa_check_with_origin(&mut self, source: &str, origin: SourceOrigin) -> Result<()> {
+        check_with_origin(&self.lua, &self.context, source, true, origin)
+    }
     pub fn aa_enable(&mut self, source: &str) -> Result<ActivationHandle> {
         enable(&self.lua, &self.context, source)
     }
@@ -368,6 +475,24 @@ impl LuaRuntime {
             .map_err(|_| invalid("AA lock"))?
             .list())
     }
+    pub fn aa_globals(&self) -> Result<Vec<ce_aa::GlobalAllocationInfo>> {
+        coordinator(&self.lua)
+            .map_err(|e| Error::Script(e.to_string()))?
+            .engine
+            .lock()
+            .map_err(|_| invalid("AA lock"))?
+            .globals()
+            .map_err(|e| Error::Script(e.to_string()))
+    }
+    pub fn aa_clear_globals(&mut self) -> Result<()> {
+        coordinator(&self.lua)
+            .map_err(|e| Error::Script(e.to_string()))?
+            .engine
+            .lock()
+            .map_err(|_| invalid("AA lock"))?
+            .clear_globals()
+            .map_err(|e| Error::Script(e.to_string()))
+    }
     pub fn cleanup(&mut self) -> Result<()> {
         let state = coordinator(&self.lua).map_err(|e| Error::Script(e.to_string()))?;
         state
@@ -381,6 +506,7 @@ impl LuaRuntime {
             }
             self.clear_timers();
             scans::cleanup(&self.scans, true);
+            self.aa_clear_globals()?;
             Ok(())
         })();
         state

@@ -12,10 +12,19 @@ pub(crate) enum Action {
         id: u64,
     },
     List,
+    /// Inspect or clear session-owned shared allocations.
+    Globals {
+        #[command(subcommand)]
+        action: Option<GlobalAction>,
+    },
     /// Keep the activation alive until Ctrl+C, then disable and release its resources.
     Run {
         file: PathBuf,
     },
+}
+#[derive(Subcommand)]
+pub(crate) enum GlobalAction {
+    Clear,
 }
 pub(crate) fn execute(session: &mut Session, action: Action) -> Result<Value> {
     if session.job.is_some() {
@@ -25,6 +34,13 @@ pub(crate) fn execute(session: &mut Session, action: Action) -> Result<Value> {
     let lua = session.lua.clone().ok_or_else(|| invalid("attach first"))?;
     context.cancel.reset();
     match action {
+        Action::Globals { action } => {
+            let mut runtime = lua.lock().map_err(|_| invalid("Lua lock"))?;
+            if matches!(action, Some(GlobalAction::Clear)) {
+                runtime.aa_clear_globals()?;
+            }
+            Ok(json!(runtime.aa_globals()?))
+        }
         Action::List => Ok(json!(
             lua.lock().map_err(|_| invalid("Lua lock"))?.aa_list()?
         )),
@@ -37,7 +53,10 @@ pub(crate) fn execute(session: &mut Session, action: Action) -> Result<Value> {
         Action::Check { file } => {
             lua.lock()
                 .map_err(|_| invalid("Lua lock"))?
-                .aa_check(&std::fs::read_to_string(file)?)?;
+                .aa_check_with_origin(
+                    &std::fs::read_to_string(&file)?,
+                    ce_lua::SourceOrigin::file(file),
+                )?;
             Ok(json!({"valid":true,"lua_blocks_executed":true}))
         }
         Action::Enable { file } => {
@@ -49,14 +68,20 @@ pub(crate) fn execute(session: &mut Session, action: Action) -> Result<Value> {
             let handle = lua
                 .lock()
                 .map_err(|_| invalid("Lua lock"))?
-                .aa_enable(&std::fs::read_to_string(file)?)?;
+                .aa_enable_with_origin(
+                    &std::fs::read_to_string(&file)?,
+                    ce_lua::SourceOrigin::file(file),
+                )?;
             Ok(json!({"activation":handle}))
         }
         Action::Run { file } => {
             let handle = lua
                 .lock()
                 .map_err(|_| invalid("Lua lock"))?
-                .aa_enable(&std::fs::read_to_string(file)?)?;
+                .aa_enable_with_origin(
+                    &std::fs::read_to_string(&file)?,
+                    ce_lua::SourceOrigin::file(file),
+                )?;
             eprintln!(
                 "AA activation {} enabled; press Ctrl+C to disable",
                 handle.id

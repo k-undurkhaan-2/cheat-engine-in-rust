@@ -9,26 +9,29 @@ use std::{
 };
 
 #[derive(Default)]
-struct State {
-    data: BTreeMap<u64, Vec<u8>>,
+pub(super) struct State {
+    pub(super) data: BTreeMap<u64, Vec<u8>>,
     protection: BTreeMap<u64, PageProtection>,
-    allocations: Vec<u64>,
-    partial: bool,
-    release_fail: bool,
-    writes: usize,
+    pub(super) allocations: Vec<u64>,
+    pub(super) partial: bool,
+    pub(super) release_fail: bool,
+    pub(super) writes: usize,
     protects: usize,
     flushes: usize,
     flush_fail: bool,
     incomplete: bool,
     far: bool,
+    next_allocation: usize,
+    pub(super) mutate_source: bool,
+    pub(super) creation_offset: u64,
 }
-struct Memory {
-    state: Mutex<State>,
+pub(super) struct Memory {
+    pub(super) state: Mutex<State>,
     width: usize,
-    alive: AtomicBool,
+    pub(super) alive: AtomicBool,
 }
 impl Memory {
-    fn new(width: usize) -> Arc<Self> {
+    pub(super) fn new(width: usize) -> Arc<Self> {
         Arc::new(Self {
             width,
             alive: AtomicBool::new(true),
@@ -42,7 +45,7 @@ impl Memory {
             }),
         })
     }
-    fn bytes(&self, address: u64, length: usize) -> Vec<u8> {
+    pub(super) fn bytes(&self, address: u64, length: usize) -> Vec<u8> {
         let mut bytes = vec![0; length];
         read_exact(self, address, &mut bytes).unwrap();
         bytes
@@ -53,7 +56,7 @@ impl MemoryAccess for Memory {
         42
     }
     fn creation_time(&self) -> ce_core::Result<u64> {
-        Ok(12345)
+        Ok(12345 + self.state.lock().unwrap().creation_offset)
     }
     fn pointer_width(&self) -> usize {
         self.width
@@ -88,7 +91,11 @@ impl MemoryAccess for Memory {
             .collect())
     }
     fn read_into(&self, address: u64, out: &mut [u8]) -> ce_core::Result<usize> {
-        let state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
+        if state.mutate_source && address == 0x10000 && out.len() > 1 {
+            state.data.get_mut(&0x10000).unwrap()[0] = 0x90;
+            state.mutate_source = false;
+        }
         let (&base, data) = state
             .data
             .range(..=address)
@@ -134,9 +141,10 @@ impl MemoryAccess for Memory {
         let base = if state.far {
             0x9000_0000
         } else {
-            near.unwrap_or(0x10000) + 0x10000 + state.allocations.len() as u64 * 0x10000
+            near.unwrap_or(0x10000) + 0x10000 + state.next_allocation as u64 * 0x10000
         } & !4095;
         state.allocations.push(base);
+        state.next_allocation += 1;
         state.data.insert(base, vec![0; size.div_ceil(4096) * 4096]);
         for page in (0..size).step_by(4096) {
             state.protection.insert(base + page as u64, protection);
@@ -180,10 +188,10 @@ impl MemoryAccess for Memory {
         Ok(())
     }
 }
-fn engine(memory: &Arc<Memory>) -> Engine {
+pub(super) fn engine(memory: &Arc<Memory>) -> Engine {
     Engine::new(memory.clone(), Symbols::default())
 }
-fn enable(engine: &mut Engine, script: &str) -> ActivationHandle {
+pub(super) fn enable(engine: &mut Engine, script: &str) -> ActivationHandle {
     engine
         .enable(
             script,

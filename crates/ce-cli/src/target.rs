@@ -20,6 +20,21 @@ impl CodePage {
         // A controlled six-byte function: mov eax,7; ret, identical on x86 and x64.
         unsafe {
             std::ptr::copy_nonoverlapping([0xb8u8, 7, 0, 0, 0, 0xc3].as_ptr(), page.cast(), 6);
+            // Read-only source instructions for Phase 7 relocation acceptance.
+            // call +0x40; short jmp/jz +0x40; helper returns 11; memory operand reads 13.
+            let bytes = std::slice::from_raw_parts_mut(page.cast::<u8>(), 4096);
+            bytes[0x20..0x26].copy_from_slice(&[0xe8, 0x1b, 0, 0, 0, 0xc3]);
+            bytes[0x40..0x46].copy_from_slice(&[0xb8, 11, 0, 0, 0, 0xc3]);
+            bytes[0x60..0x62].copy_from_slice(&[0xeb, 0xde]);
+            bytes[0x80..0x82].copy_from_slice(&[0x74, 0xbe]);
+            bytes[0xa0..0xa2].copy_from_slice(&[0x8b, 0x05]);
+            let operand = if cfg!(target_pointer_width = "64") {
+                0x1a_u32
+            } else {
+                (page as usize + 0xc0) as u32
+            };
+            bytes[0xa2..0xa6].copy_from_slice(&operand.to_le_bytes());
+            bytes[0xc0..0xc4].copy_from_slice(&13_u32.to_le_bytes());
         }
         let mut old = 0;
         if unsafe { VirtualProtect(page, 4096, PAGE_EXECUTE_READ, &mut old) } == 0 {
@@ -29,7 +44,7 @@ impl CodePage {
             windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache(
                 windows_sys::Win32::System::Threading::GetCurrentProcess(),
                 page,
-                6,
+                4096,
             )
         } == 0
         {
