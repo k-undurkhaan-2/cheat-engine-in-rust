@@ -32,7 +32,10 @@ retain the existing activation journals and conflict checks. New private/global
 code is written and flushed before any outside entry patch is installed.
 
 `registersymbol` is idempotent for a managed global. `unregistersymbol` hides its
-name without freeing memory. A later `globalalloc` republishes the same address.
+name without freeing memory. Its case-insensitive name remains reserved, so a
+local `label` cannot shadow it during enable/check or disable/check-disable,
+including through saved locals. Clearing the allocation releases that name.
+A later `globalalloc` republishes the same address while the allocation remains.
 `dealloc` only accepts the current activation's private allocations and diagnoses
 global names. A common-preamble `globalalloc` can reuse a pool entry in DISABLE,
 but cannot allocate a missing entry there. Check mode may allocate temporarily;

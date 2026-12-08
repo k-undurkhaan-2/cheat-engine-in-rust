@@ -1,0 +1,199 @@
+{
+  "version": "0.7.0",
+  "status": "pre-release preparation; final release assets and tag pending",
+  "verified_at": "2026-12-08",
+  "source_commit": "8e3e205c498193cc2b873016e5cedb9dbdbb92f8",
+  "source_tree": "c92d7fc6974e49f58dad9ff91c24eda5205ccdfe",
+  "master_run": {
+    "id": 48064197114,
+    "attempt": 1,
+    "url": "https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/48064197114",
+    "conclusion": "success"
+  },
+  "runner": {
+    "os": "Windows Server 2025",
+    "image": "windows-2025-vs2026",
+    "image_version": "20261129.326.1"
+  },
+  "acceptance": {
+    "lua53": {
+      "workspace_passed": 157,
+      "workspace_failed": 0,
+      "native_tests_run_separately": 21,
+      "phase4_passed": 4,
+      "phase5_passed": 8,
+      "phase6_passed": 4,
+      "phase7_passed": 5,
+      "snapshot_combinations": 12,
+      "snapshot_frames": 24,
+      "python_region_tests_passed": 5
+    },
+    "lua54": {
+      "workspace_passed": 157,
+      "workspace_failed": 0,
+      "native_tests_run_separately": 21,
+      "phase4_passed": 4,
+      "phase5_passed": 8,
+      "phase6_passed": 4,
+      "phase7_passed": 5,
+      "snapshot_combinations": 12,
+      "snapshot_frames": 24,
+      "python_region_tests_passed": 5
+    }
+  },
+  "package_runtime": {
+    "verified": true,
+    "source_revision": "8e3e205c498193cc2b873016e5cedb9dbdbb92f8",
+    "run_id": "48064197114",
+    "lua_versions": [
+      "5.3",
+      "5.4"
+    ],
+    "spaces": true,
+    "stdio_cwd_exit": true,
+    "ctrl_c": true,
+    "missing_and_mismatched_companions": true,
+    "precompiled_dll_without_compiler": true,
+    "aa_without_compiler": true,
+    "phase7_nested_include": true,
+    "phase7_globals_clear": true,
+    "phase7_ctrl_c": true,
+    "extracted_archive_different_cwd": true,
+    "cer_abis": [
+      1,
+      2,
+      3
+    ],
+    "dll_modes": [
+      "isolated",
+      "inproc",
+      "injected"
+    ],
+    "adjacent_dll_dependency": true
+  },
+  "package_static": {
+    "verified": true,
+    "runtime_executed_locally": false,
+    "checked_files": 38,
+    "all_archive_files_match_downloaded_package": true,
+    "archive_files": 141,
+    "executable_files": 12,
+    "matches_hosted_static_evidence": true
+  },
+  "master_artifacts": [
+    {
+      "name": "cer-windows-x64",
+      "id": 16168574657,
+      "sha256": "06831bc94b444e5acfe109b44e315cafc414a76d3258ac7c9e14878e81b3da6a",
+      "bytes": 9281311
+    },
+    {
+      "name": "phase4-dll-lua53",
+      "id": 16169271798,
+      "sha256": "fc17eeedbb4366c09559354fe0b1c1d0b6623cad36777a4b0d0fad5eb45f87f2",
+      "bytes": 767
+    },
+    {
+      "name": "phase4-dll-lua54",
+      "id": 16169163979,
+      "sha256": "625df60f5da1fe942e57cf4dfdd43b02f9cdab1de7880428ad624a0217ed2780",
+      "bytes": 767
+    },
+    {
+      "name": "phase4-package-evidence",
+      "id": 16169407791,
+      "sha256": "d1253757aad2d15a41b67add88b910fc8ca5d27cd43c9a2866ee3db29cf273a9",
+      "bytes": 3150
+    },
+    {
+      "name": "phase4-probe-load-failure",
+      "id": 16168538450,
+      "sha256": "1ba79e946e7e4ce543e73e6036dedce5bb908fe737356daacaf5365fef8362bd",
+      "bytes": 627
+    },
+    {
+      "name": "phase4-probe-missing-export",
+      "id": 16169226748,
+      "sha256": "004a8ae114b777a37e0f14900201d2df97222ee8fce16f7765afdbf2099d9f3e",
+      "bytes": 527
+    },
+    {
+      "name": "phase4-probe-success",
+      "id": 16170410213,
+      "sha256": "3305a21079ca983eae5274ef79eb2a98e4e8c0b985efafa8ea6a432a80391b70",
+      "bytes": 518
+    },
+    {
+      "name": "phase4-probe-target-exit",
+      "id": 16169790646,
+      "sha256": "6ea3f461238e3e2abce1ec2516bbb722e0704d412875af8eafb47170c7aa8e92",
+      "bytes": 497
+    },
+    {
+      "name": "phase4-probe-timeout",
+      "id": 16169047044,
+      "sha256": "640b0513f91f35e96b7c7a9b80c5609a5afef631867ee66e6bfd78d1892def0b",
+      "bytes": 531
+    },
+    {
+      "name": "phase5-runtime-lua53",
+      "id": 16169995836,
+      "sha256": "0aa8011032c5df53e6ce7dd6f42d1b5d57da9d19c22a8652ddf9f24255333a2c",
+      "bytes": 982
+    },
+    {
+      "name": "phase5-runtime-lua54",
+      "id": 16169422092,
+      "sha256": "17f67fbdd5a2311373a225cc6bdaf7e0013493ae5293a73809212b12b4fd8c37",
+      "bytes": 982
+    },
+    {
+      "name": "phase6-runtime-lua53",
+      "id": 16167904638,
+      "sha256": "2b552925da1df15a6a3b1ea34b1f8472c1e27172507e33615fa220dc0ee160ad",
+      "bytes": 818
+    },
+    {
+      "name": "phase6-runtime-lua54",
+      "id": 16168469354,
+      "sha256": "698544df112682b80909bdc16173c7c4922c7fa7057798e2e1ac66080d0c728c",
+      "bytes": 818
+    },
+    {
+      "name": "phase7-runtime-lua53",
+      "id": 16168583243,
+      "sha256": "e15d343aff4153c69aed62d940193a64d5e83fc041e6f7445a645c9a1b76b90d",
+      "bytes": 908
+    },
+    {
+      "name": "phase7-runtime-lua54",
+      "id": 16169427198,
+      "sha256": "c927b21f904e81ba5e63f9b7c985b305de10d69d34a16d313d8b2f24ba4630e6",
+      "bytes": 909
+    }
+  ],
+  "scan_comparison": {
+    "run_id": 48036161604,
+    "attempt": 1,
+    "url": "https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/48036161604",
+    "tested_merge_commit": "aaf440354123d4c349657eb7d31c42ad9877162a",
+    "tested_tree": "c92d7fc6974e49f58dad9ff91c24eda5205ccdfe",
+    "baseline_commit": "4cf6246270ce5eccd7f640a8d5cd0abbf2b3ce4e",
+    "cells": 15,
+    "elapsed_above_ten_percent": [],
+    "matching_above_ten_percent": [],
+    "artifact": {
+      "name": "phase3-benchmarks",
+      "id": 16158325423,
+      "sha256": "0f17e376beb4d720dd6878b17ff3718eea9d4ae41050b662f24988b7dfb1f7f9",
+      "bytes": 19693
+    }
+  },
+  "publication": {
+    "tag": "v0.7.0",
+    "tag_commit": null,
+    "portable_archive_sha256": null,
+    "validation_archive_sha256": null,
+    "checksum_signature": null
+  }
+}
