@@ -92,7 +92,7 @@ checks. The [validation below](#release-validation) and
 digest and publication requirements.
 The planned portable asset is `cer-0.7.0-windows-x86_64-msvc.zip`, accompanied by
 a validation archive, signed `SHA256SUMS` and the signing public key. Final
-archives, a signed `v0.7.0` tag and publication remain pending. The current
+archives, a signed `v0.7.0` tag and publication remain pending. The retained
 [CI distribution](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/48064197114/artifacts/16168574657)
 is an implementation-baseline build. Published downloads are listed on
 [GitHub Releases](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/releases).
@@ -387,7 +387,15 @@ prevents silently discarding the session. See the
 The v0.7.1 suites read the workspace version and bind runtime evidence to the
 checked-out source SHA, backend, architecture and CI run/attempt. The expected
 hosted test names live in [the acceptance manifest](scripts/phase7-tests.json).
-Final v0.7.1 acceptance results are recorded in [the release notes](docs/releases/0.7.1.md).
+The v0.7.1 implementation at
+[`9938d63`](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/commit/9938d630a319e7afb7e3b5790d67195ace24a583)
+passed [Windows run 48966649632](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/48966649632):
+200 workspace tests and 30 separate native acceptance tests per Lua backend,
+including 70 AA unit/mock tests, 21 Lua AA regressions and 14 hosted Phase 7
+cases. Formatting, Clippy, x86 fixture builds, x64 release builds, all five
+controlled probe scenarios and the dual-runtime compiler-free package also passed. See
+[the release notes](docs/releases/0.7.1.md) and
+[the source-bound evidence index](docs/releases/0.7.1-validation.json).
 The following results are retained historical evidence for v0.7.0.
 
 The merged `0.7.0` implementation at

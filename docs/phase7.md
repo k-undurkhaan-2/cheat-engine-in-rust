@@ -156,11 +156,17 @@ nested dependencies from a different directory with compilers absent from PATH,
 and checks `aa run` Ctrl+C cleanup for Lua 5.3 and 5.4. Phase 4–6 suites remain in
 the Windows workflow. Hosted evidence is attached to each workflow run as
 `phase7-runtime-lua53`, `phase7-runtime-lua54`, and `phase4-package-evidence`.
-See [0.7.0 validation record](releases/0.7.0.md) for verified run identities.
+The v0.7.1 suite passes **14 named tests per Lua backend**, including the nine
+new script/execution cases. Its complete hosted run also passes 200 workspace
+tests per backend, including 70 AA unit/mock tests and 21 Lua AA regressions,
+plus the retained Phase 4–6 and compiler-free package suites. See the
+[0.7.1 validation record](releases/0.7.1.md) for the immutable source and run,
+and the [0.7.0 record](releases/0.7.0.md) for historical results.
 
 Compatibility references and deliberate CE differences are recorded in the
-[AA compatibility table](aa-compatibility.md). Threads, library loading, C blocks
-and conditional preprocessing remain outside this increment.
+[AA compatibility table](aa-compatibility.md). Version 0.7.1 adds native x64
+threads and library loading. C blocks and general conditional preprocessing
+remain outside this increment.
 
 ## Target architecture blocks (0.7.1)
 
