@@ -19,7 +19,26 @@ See [Phase 7 Auto Assembler compatibility](docs/phase7.md),
 [AA compatibility list](docs/aa-compatibility.md), and the
 [recorded acceptance results](#release-validation).
 
-## Version 0.7.0 pre-release preparation
+## Version 0.7.1 draft preparation
+
+`0.7.1` adds target architecture blocks, packed structure definitions, inline Lua
+calls and binary dependency snapshots for x86/x64. Native x64 targets also gain
+tracked DLL loading, asynchronous workers and ordered thread wait barriers.
+CLI, Lua and Cheat Tables use the same execution and recovery paths.
+
+`aa check` / `autoAssembleCheck` execute Lua and load requested DLLs; they do
+not write planned patches or start AA worker threads. Loaded DLLs remain in the
+target for its lifetime. `aa executions`, `aa wait <id> [--timeout-ms N]` and
+`aa libraries` expose operation state, including failed and interrupted waits.
+DISABLE runs its saved stop logic once, waits up to five seconds, and retains
+unfinished recovery resources. Session cleanup sends all stop actions before
+waiting. See [0.7.1 release notes](docs/releases/0.7.1.md),
+[the full lifecycle contract](docs/phase7.md) and
+[the complete examples](examples/aa/phase7/v0.7.1/compatibility.ct).
+
+This delivery ends at a draft PR. It does not create a tag or publish a release.
+
+## Retained 0.7.0 baseline
 
 `0.7.0` extends the 0.6.2 baseline with shared AA allocations, instruction
 reassembly, alignment and static includes. CLI, Lua and CT activation share the
@@ -73,7 +92,7 @@ checks. The [validation below](#release-validation) and
 digest and publication requirements.
 The planned portable asset is `cer-0.7.0-windows-x86_64-msvc.zip`, accompanied by
 a validation archive, signed `SHA256SUMS` and the signing public key. Final
-archives, a signed `v0.7.0` tag and publication remain pending. The current
+archives, a signed `v0.7.0` tag and publication remain pending. The retained
 [CI distribution](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/48064197114/artifacts/16168574657)
 is an implementation-baseline build. Published downloads are listed on
 [GitHub Releases](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/releases).
@@ -354,8 +373,9 @@ are not rolled back. `targetself=true` is unsupported. CT import itself executes
 neither Lua nor AA, and activation handles are session-bound and never serialized
 to CT XML.
 
-Normal exit, target switch and table replacement disable activations in reverse
-order before unloading DLLs. Editing or deleting an active script first disables
+Normal exit, target switch and table replacement send every activation's saved
+stop action before waiting and releasing AA resources. DLLs loaded by AA remain
+in the target; explicitly managed DLL sessions retain their own lifecycle rules. Editing or deleting an active script first disables
 its saved version. Rollback checks bytes and protections before restoring them;
 multi-address writes are not atomic. Failed restoration, instruction-cache flush
 or resource release retains recovery state for `aa list` / `aa disable <ID>` and
@@ -363,6 +383,20 @@ prevents silently discarding the session. See the
 [ownership and failure contract](docs/phase5.md#ownership-and-failure-behavior).
 
 ## Release validation
+
+The v0.7.1 suites read the workspace version and bind runtime evidence to the
+checked-out source SHA, backend, architecture and CI run/attempt. The expected
+hosted test names live in [the acceptance manifest](scripts/phase7-tests.json).
+The v0.7.1 implementation at
+[`9938d63`](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/commit/9938d630a319e7afb7e3b5790d67195ace24a583)
+passed [Windows run 48966649632](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/48966649632):
+200 workspace tests and 30 separate native acceptance tests per Lua backend,
+including 70 AA unit/mock tests, 21 Lua AA regressions and 14 hosted Phase 7
+cases. Formatting, Clippy, x86 fixture builds, x64 release builds, all five
+controlled probe scenarios and the dual-runtime compiler-free package also passed. See
+[the release notes](docs/releases/0.7.1.md) and
+[the source-bound evidence index](docs/releases/0.7.1-validation.json).
+The following results are retained historical evidence for v0.7.0.
 
 The merged `0.7.0` implementation at
 [`8e3e205`](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/commit/8e3e205c498193cc2b873016e5cedb9dbdbb92f8)
@@ -411,7 +445,7 @@ the production x64 injected mode.
 
 The current scope excludes GUI functionality, Linux, full CE Auto Assembler
 compatibility, x86 injection hosts, debugger/driver features and CER ABI V4.
-AA `loadlibrary`, `createthread`, C blocks, conditional preprocessing and debugger controls
+AA C blocks, general conditional preprocessing and debugger controls
 are explicitly unsupported. Native x64 target execution and the documented
 x86/x64 AA subset are implemented.
 

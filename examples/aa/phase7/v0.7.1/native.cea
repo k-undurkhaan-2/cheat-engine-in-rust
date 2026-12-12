@@ -1,0 +1,12 @@
+// Use with the owned native x64 fixture.
+loadlibrary("../../../dll/bin/aa_fixture")
+[ENABLE]
+registersymbol(aa_fixture.dll.AaStopA)
+aa_fixture.dll.AaStopA:
+dd 0
+createthreadandwait("aa_fixture.dll".AaIncrement,1000)
+createthread(aa_fixture.dll.AaWorkerA)
+[DISABLE]
+aa_fixture.dll.AaStopA:
+dd 1
+unregistersymbol(aa_fixture.dll.AaStopA)

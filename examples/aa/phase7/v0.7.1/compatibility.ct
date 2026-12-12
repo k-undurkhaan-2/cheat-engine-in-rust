@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<CheatTable CheatEngineTableVersion="45">
+  <CheatEntries>
+    <CheatEntry>
+      <ID>1</ID><Description>"Architecture, structure and binary snapshots"</Description>
+      <VariableType>Auto Assembler Script</VariableType>
+      <AssemblerScript><![CDATA[include(parts/schema)
+[ENABLE]
+include(parts/data-enable)
+[DISABLE]
+include(parts/data-disable)
+]]></AssemblerScript>
+    </CheatEntry>
+    <CheatEntry>
+      <ID>2</ID><Description>"Owned native x64 fixture: tracked workers"</Description>
+      <VariableType>Auto Assembler Script</VariableType>
+      <AssemblerScript><![CDATA[// Use with the owned native x64 fixture.
+loadlibrary("../../../dll/bin/aa_fixture")
+[ENABLE]
+registersymbol(aa_fixture.dll.AaStopA)
+aa_fixture.dll.AaStopA:
+dd 0
+createthreadandwait("aa_fixture.dll".AaIncrement,1000)
+createthread(aa_fixture.dll.AaWorkerA)
+[DISABLE]
+aa_fixture.dll.AaStopA:
+dd 1
+unregistersymbol(aa_fixture.dll.AaStopA)
+]]></AssemblerScript>
+    </CheatEntry>
+  </CheatEntries>
+</CheatTable>

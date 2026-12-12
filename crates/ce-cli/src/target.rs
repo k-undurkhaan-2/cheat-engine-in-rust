@@ -198,6 +198,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let mut words = line.split_whitespace();
         let response = match words.next().unwrap_or("") {
             "exit" => break,
+            "deny-threads" if code.is_some() => {
+                deny_fixture_threads()?;
+                json!({"ok": true})
+            }
             "info" => info.clone(),
             "execute" => match &code {
                 Some(code) => json!({"return":code.execute()}),
@@ -237,5 +241,38 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         std::io::stdout().flush()?;
     }
     std::hint::black_box((&data, &leaf, &root));
+    Ok(())
+}
+
+// A test-only command changes this owned fixture's DACL, never another process.
+fn deny_fixture_threads() -> Result<(), Box<dyn std::error::Error>> {
+    use windows_sys::Win32::{
+        Foundation::LocalFree,
+        Security::{Authorization::*, DACL_SECURITY_INFORMATION, SetKernelObjectSecurity},
+        System::Threading::GetCurrentProcess,
+    };
+    let sddl: Vec<u16> = "D:(D;;0x2;;;WD)(A;;GA;;;WD)"
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    let mut descriptor = std::ptr::null_mut();
+    unsafe {
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut descriptor,
+            std::ptr::null_mut(),
+        ) == 0
+        {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let result =
+            SetKernelObjectSecurity(GetCurrentProcess(), DACL_SECURITY_INFORMATION, descriptor);
+        let error = std::io::Error::last_os_error();
+        LocalFree(descriptor);
+        if result == 0 {
+            return Err(error.into());
+        }
+    }
     Ok(())
 }

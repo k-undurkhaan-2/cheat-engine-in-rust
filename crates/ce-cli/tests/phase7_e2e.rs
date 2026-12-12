@@ -260,3 +260,6 @@ fn target_exit_discards_shared_and_private_resources() {
     assert!(runtime.aa_list().unwrap().is_empty());
     assert!(runtime.aa_globals().unwrap().is_empty());
 }
+
+#[path = "phase7/v071.rs"]
+mod v071;

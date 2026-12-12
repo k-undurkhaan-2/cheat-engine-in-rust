@@ -254,7 +254,7 @@ fn disable_labels_cannot_shadow_managed_globals_in_saved_locals() {
                 .disable(id, Some(disable), &Cancellation::default())
                 .unwrap_err();
             assert!(error.message.contains("duplicate symbol: g"), "{error}");
-            assert_eq!(engine.list()[0].state, ActivationState::Enabled);
+            assert_eq!(engine.list()[0].state, ActivationState::RecoveryRequired);
             assert_eq!(memory.state.lock().unwrap().writes, writes);
             assert_eq!(memory.bytes(0x10000, 1), [0x90]);
             assert_eq!(memory.bytes(address, 8), 0x42_u64.to_le_bytes());

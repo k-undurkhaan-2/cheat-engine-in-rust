@@ -29,8 +29,13 @@ def verify_static(package):
     required += ["examples/aa/phase7/" + name for name in
                  ("shared.cea", "reassemble.cea", "shared.lua", "compatibility.ct", "parts/entry.cea",
                   "parts/restore.cea", "parts/shared.cea", "parts/code/body.cea")]
+    required += ["manifest.json", "docs/releases/0.7.1.md"]
+    required += ["examples/aa/phase7/v0.7.1/" + name for name in
+                 ("data.cea", "native.cea", "data.lua", "native.lua", "compatibility.ct",
+                  "parts/schema.cea", "parts/data-enable.cea", "parts/data-disable.cea",
+                  "assets/payload.bin", "assets/disabled.bin")]
     required += [f"examples/dll/bin/{name}.dll" for name in
-                 ("ordinary", "cer-v1", "cer-v2", "cer-v3", "regions", "dependency", "dependent")]
+                 ("ordinary", "cer-v1", "cer-v2", "cer-v3", "regions", "dependency", "dependent", "aa_fixture")]
     files = {}
     for name in required:
         data = (root / name).read_bytes()
@@ -86,7 +91,8 @@ def verify_static(package):
                     end = data.index(b"\0", offset, min(len(data), offset+512))
                     exports.append(data[offset:end].decode("ascii"))
                 expected = {"cer_injected_host": {"cer_injected_start"}, "ordinary": {"add", "answer", "mixed", "buffers", "utf8_length", "utf16_length"},
-                            "dependency": {"adjacent_value"}, "dependent": {"with_dependency"}}
+                            "dependency": {"adjacent_value"}, "dependent": {"with_dependency"},
+                            "aa_fixture": {"AaStopA", "AaStopB", "AaValue", "AaObserved", "AaWorkerA", "AaWorkerB", "AaBarrier", "AaIncrement"}}
                 required_exports = expected.get(Path(name).stem, {"ce_script_abi_version", "ce_script_main"})
                 assert required_exports <= set(exports), f"missing C exports in {name}"
                 item["exports"] = exports
@@ -123,6 +129,11 @@ def ctrlc_worker(exe, pid, directory, version):
 
 def main(package):
     package = Path(package).resolve()
+    manifest = json.loads((package / "manifest.json").read_text(encoding="utf-8-sig"))
+    for field, variable in (("source_revision", "GITHUB_SHA"),
+                            ("run_id", "GITHUB_RUN_ID"), ("run_attempt", "GITHUB_RUN_ATTEMPT")):
+        if os.environ.get(variable):
+            assert manifest[field] == os.environ[variable], (field, manifest[field], os.environ[variable])
     with tempfile.TemporaryDirectory(prefix="cer package with spaces ") as temporary:
         root = Path(temporary)
         archive = root / "portable.zip"
@@ -146,6 +157,7 @@ def main(package):
         prototype = root / "add.json"
         shutil.copy2(package / "examples/dll/specs/add.json", prototype)
         no_compiler = os.environ.copy()
+        no_compiler["CER_PHASE71_EXAMPLES"] = str(root / "examples/aa/phase7/v0.7.1")
         no_compiler["PATH"] = str(Path(os.environ["SystemRoot"]) / "System32")
         no_compiler["ProgramFiles(x86)"] = str(root / "no compiler")
         for key in ("VCINSTALLDIR", "INCLUDE", "LIB"):
@@ -167,7 +179,9 @@ def main(package):
         try:
             info = json.loads(target.stdout.readline())
             for version in ("5.3", "5.4"):
-                assert json.loads(run("--lua-version", version, "--json", "runtime").stdout)["lua_version"] == version
+                runtime = json.loads(run("--lua-version", version, "--json", "runtime").stdout)
+                assert runtime["lua_version"] == version
+                assert runtime["tool_version"] == manifest["version"]
                 assert version in run("--lua-version", version, "--json", stdin="runtime\nquit\n").stdout
                 (root / "commands.txt").write_text("runtime\n", encoding="utf-8")
                 assert version in run("--lua-version", version, "--json", "--commands", "commands.txt").stdout
@@ -236,6 +250,28 @@ def main(package):
                     command(f"aa disable {enabled['activation']['id']}")
                     assert command("aa globals")[0]["address"] == globals_before[0]["address"]
                     assert command("aa globals clear") == []
+                    extensions = root / "examples/aa/phase7/v0.7.1"
+                    assert command(f'aa check "{(extensions / "data.cea").as_posix()}"')["valid"]
+                    assert command(f'lua "{(extensions / "data.lua").as_posix()}"')["running"]
+                    finished = command("wait")
+                    assert finished.get("result", {}).get("completed"), finished
+                    assert command("aa globals clear") == []
+                    loaded = command(f'aa check "{(extensions / "native.cea").as_posix()}"')
+                    assert loaded["valid"] and len(loaded["library_executions"]) == 1
+                    assert loaded["library_executions"][0]["library"]["base"] > 0xFFFFFFFF
+                    enabled = command(f'aa enable "{(extensions / "native.cea").as_posix()}"')
+                    executions = command("aa executions")
+                    worker = next(e for e in executions if e["kind"] == "create_thread")
+                    assert command(f"aa disable {enabled['activation']['id']}")["disabled"]
+                    assert command(f"aa wait {worker['id']} --timeout-ms 1000")["state"] == "completed"
+                    assert len(command("aa libraries")) == 1
+                    assert command(f'lua "{(extensions / "native.lua").as_posix()}"')["running"]
+                    finished = command("wait")
+                    assert finished.get("result", {}).get("completed"), finished
+                    assert "error" not in command(f'table load "{(extensions / "compatibility.ct").as_posix()}"')
+                    for record in (1, 2):
+                        assert "error" not in command(f"table activate {record}")
+                        assert "error" not in command(f"table deactivate {record}")
                     child.stdin.write("quit\n"); child.stdin.flush()
                     out, err = child.communicate(timeout=20)
                     assert child.returncode == 0, (out, err)
@@ -262,6 +298,10 @@ def main(package):
                 assert json.loads((directory / "aa-ctrlc.json").read_text())["verified"]
                 target.stdin.write("execute\n"); target.stdin.flush()
                 assert json.loads(target.stdout.readline())["return"] == 7
+                native_source = root / "examples/aa/phase7/v0.7.1/native.cea"
+                helper = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--aa-ctrlc-worker", str(exe), str(info["pid"]), str(directory), version, str(native_source)], creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=startup, capture_output=True, text=True, timeout=45, env=no_compiler)
+                assert helper.returncode == 0, (helper.stdout, helper.stderr)
+                assert json.loads((directory / "aa-ctrlc.json").read_text())["verified"]
         finally:
             target.terminate()
             target.wait(timeout=10)
@@ -276,7 +316,7 @@ def main(package):
         assert wrong.returncode != 0 and "mismatch" in wrong.stderr.lower()
         wrong_version = run("--lua-version", "5.3", "--lua-dispatched", "999:5.3", "--json", "runtime", check=False)
         assert wrong_version.returncode != 0 and "mismatch" in wrong_version.stderr.lower()
-    print(json.dumps({"verified": True, "source_revision": os.environ.get("GITHUB_SHA"), "run_id": os.environ.get("GITHUB_RUN_ID"), "lua_versions": ["5.3", "5.4"], "spaces": True, "stdio_cwd_exit": True, "ctrl_c": True, "missing_and_mismatched_companions": True, "precompiled_dll_without_compiler": True, "aa_without_compiler": True, "phase7_nested_include": True, "phase7_globals_clear": True, "phase7_ctrl_c": True, "extracted_archive_different_cwd": True, "cer_abis": [1, 2, 3], "dll_modes": ["isolated", "inproc", "injected"], "adjacent_dll_dependency": True}))
+    print(json.dumps({"verified": True, "source_revision": os.environ.get("GITHUB_SHA"), "run_id": os.environ.get("GITHUB_RUN_ID"), "lua_versions": ["5.3", "5.4"], "spaces": True, "stdio_cwd_exit": True, "ctrl_c": True, "missing_and_mismatched_companions": True, "precompiled_dll_without_compiler": True, "aa_without_compiler": True, "phase7_nested_include": True, "phase7_globals_clear": True, "phase7_ctrl_c": True, "phase71_scripts_and_native_threads": True, "phase71_native_ctrl_c": True, "version": manifest["version"], "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"), "extracted_archive_different_cwd": True, "cer_abis": [1, 2, 3], "dll_modes": ["isolated", "inproc", "injected"], "adjacent_dll_dependency": True}))
 
 
 def aa_ctrlc_worker(exe, pid, directory, version, source):

@@ -1,4 +1,9 @@
-use crate::{planner::*, syntax::AaResult};
+use crate::execution::{ExecutionLog, ExportNamespace};
+use crate::{PreparedScript, planner::*, syntax::AaResult};
+mod execution;
+mod lifecycle;
+mod stages;
+mod threads;
 use ce_core::*;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -65,9 +70,17 @@ struct Activation {
     info: ActivationInfo,
     locals: BTreeMap<String, u64>,
     patches_removed: bool,
+    preparing: bool,
+    stop_started: bool,
+    stop_applied: bool,
+    stop_opportunity: bool,
+    threads_started: bool,
+    stop_plan: Option<stages::StopPlan>,
+    cleanup_bytes: Vec<Vec<u8>>,
     new_globals: Vec<Allocation>,
     global_publish: BTreeMap<String, u64>,
     global_remove: BTreeSet<String>,
+    global_rollback: BTreeMap<String, (Option<u64>, Option<u64>)>,
 }
 
 /// One target/session owns all activation handles. Callers serialize lifecycle operations.
@@ -79,9 +92,17 @@ pub struct Engine {
     active: BTreeMap<u64, Activation>,
     retired: BTreeSet<u64>,
     globals: BTreeMap<String, GlobalAllocationInfo>,
+    executions: ExecutionLog,
 }
 impl Engine {
     pub fn new(memory: Arc<dyn MemoryAccess>, symbols: Symbols) -> Self {
+        Self::with_executor(memory, symbols, Arc::new(crate::UnsupportedExecutor))
+    }
+    pub fn with_executor(
+        memory: Arc<dyn MemoryAccess>,
+        symbols: Symbols,
+        executor: Arc<dyn crate::AaExecutor>,
+    ) -> Self {
         Self {
             memory,
             symbols,
@@ -89,6 +110,7 @@ impl Engine {
             active: BTreeMap::new(),
             retired: BTreeSet::new(),
             globals: BTreeMap::new(),
+            executions: ExecutionLog::new(executor),
         }
     }
     pub fn list(&self) -> Vec<ActivationInfo> {
@@ -120,6 +142,15 @@ impl Engine {
     }
     /// Release only after every activation/recovery journal has been withdrawn.
     pub fn clear_globals(&mut self) -> AaResult<()> {
+        let pending = self.active_executions(false)?;
+        if !pending.is_empty() {
+            return Err(diag(
+                1,
+                format!(
+                    "native AA operations still own resources; wait for executions {pending:?} before cleanup"
+                ),
+            ));
+        }
         if !self.active.is_empty() {
             return Err(diag(
                 1,
@@ -217,11 +248,26 @@ impl Engine {
         expanded: &str,
         cancel: &Cancellation,
     ) -> AaResult<ActivationHandle> {
+        self.enable_prepared(source, &PreparedScript::plain(expanded), cancel)
+    }
+    pub fn enable_prepared(
+        &mut self,
+        source: &str,
+        expanded: &PreparedScript,
+        cancel: &Cancellation,
+    ) -> AaResult<ActivationHandle> {
         self.start(source, expanded, false, false, cancel)
             .map(|h| h.expect("enable publishes an activation"))
     }
     pub fn check(&mut self, expanded: &str, cancel: &Cancellation) -> AaResult<()> {
-        self.start(expanded, expanded, true, false, cancel)
+        self.check_prepared(&PreparedScript::plain(expanded), cancel)
+    }
+    pub fn check_prepared(
+        &mut self,
+        expanded: &PreparedScript,
+        cancel: &Cancellation,
+    ) -> AaResult<()> {
+        self.start(&expanded.text, expanded, true, false, cancel)
             .map(|_| ())
     }
     /// Validate an inactive disable section without permitting resource creation.
@@ -230,7 +276,14 @@ impl Engine {
         expanded: &str,
         cancel: &Cancellation,
     ) -> AaResult<()> {
-        self.start(expanded, expanded, true, true, cancel)
+        self.check_inactive_disable_prepared(&PreparedScript::plain(expanded), cancel)
+    }
+    pub fn check_inactive_disable_prepared(
+        &mut self,
+        expanded: &PreparedScript,
+        cancel: &Cancellation,
+    ) -> AaResult<()> {
+        self.start(&expanded.text, expanded, true, true, cancel)
             .map(|_| ())
     }
     /// Check the saved disable section with its activation-local symbols and allocations.
@@ -238,6 +291,14 @@ impl Engine {
         &self,
         handle: ActivationHandle,
         expanded: &str,
+        cancel: &Cancellation,
+    ) -> AaResult<()> {
+        self.check_disable_prepared(handle, &PreparedScript::plain(expanded), cancel)
+    }
+    pub fn check_disable_prepared(
+        &self,
+        handle: ActivationHandle,
+        expanded: &PreparedScript,
         cancel: &Cancellation,
     ) -> AaResult<()> {
         self.validate_handle(handle)?;
@@ -258,6 +319,7 @@ impl Engine {
                 private: &mut allocations,
                 globals: &globals,
                 created: &mut created,
+                exports: self.export_namespace()?,
             },
             true,
             cancel,
@@ -267,13 +329,18 @@ impl Engine {
     fn start(
         &mut self,
         source: &str,
-        expanded: &str,
+        expanded: &PreparedScript,
         check: bool,
         disabling: bool,
         cancel: &Cancellation,
     ) -> AaResult<Option<ActivationHandle>> {
+        let handle = self.reserve(source)?;
+        self.finish_reserved(handle, expanded, check, disabling, cancel)
+    }
+    /// Reserve an activation identity before preprocessing can start native operations.
+    pub fn reserve(&mut self, source: &str) -> AaResult<ActivationHandle> {
         let handle = self.handle(next_id());
-        let mut record = Activation {
+        let record = Activation {
             info: ActivationInfo {
                 handle,
                 target: self.identity()?,
@@ -287,11 +354,57 @@ impl Engine {
             },
             locals: BTreeMap::new(),
             patches_removed: false,
+            preparing: true,
+            stop_started: false,
+            stop_applied: false,
+            stop_opportunity: false,
+            threads_started: false,
+            stop_plan: None,
+            cleanup_bytes: Vec::new(),
             new_globals: Vec::new(),
             global_publish: BTreeMap::new(),
             global_remove: BTreeSet::new(),
+            global_rollback: BTreeMap::new(),
         };
-        let result = (|| {
+        self.active.insert(handle.id, record);
+        Ok(handle)
+    }
+    pub fn enable_reserved(
+        &mut self,
+        handle: ActivationHandle,
+        expanded: &PreparedScript,
+        cancel: &Cancellation,
+    ) -> AaResult<ActivationHandle> {
+        self.finish_reserved(handle, expanded, false, false, cancel)
+            .map(|h| h.expect("enable publishes an activation"))
+    }
+    pub fn abort_preparation(&mut self, handle: ActivationHandle) -> AaResult<()> {
+        self.validate_handle(handle)?;
+        if self.active.get(&handle.id).is_some_and(|r| r.preparing) {
+            self.active.remove(&handle.id);
+            self.retired.insert(handle.id);
+            return Ok(());
+        }
+        Err(diag(1, "prepared activation requires explicit disable"))
+    }
+    fn finish_reserved(
+        &mut self,
+        handle: ActivationHandle,
+        expanded: &PreparedScript,
+        check: bool,
+        disabling: bool,
+        cancel: &Cancellation,
+    ) -> AaResult<Option<ActivationHandle>> {
+        self.validate_handle(handle)?;
+        if self.active.get(&handle.id).is_none_or(|r| !r.preparing) {
+            return Err(diag(1, "activation has already been prepared"));
+        }
+        let mut record = self
+            .active
+            .remove(&handle.id)
+            .ok_or_else(|| diag(1, "activation is already disabled"))?;
+        record.preparing = false;
+        let result: AaResult<()> = (|| {
             let symbols = self.symbols.read().map_err(|e| diag(1, e))?.clone();
             let globals = self.global_snapshot()?;
             let plan = prepare(
@@ -303,69 +416,17 @@ impl Engine {
                     private: &mut record.info.allocations,
                     globals: &globals,
                     created: &mut record.new_globals,
+                    exports: self.export_namespace()?,
                 },
                 disabling,
                 cancel,
             )?;
             self.overlap(&plan)?;
-            record.locals = plan.locals;
+            record.locals = plan.locals.clone();
             if check {
                 return Ok(());
             }
-            // Hold the symbol publication lock until writes and registration finish.
-            let mut published = self.symbols.write().map_err(|e| diag(1, e))?;
-            if *published != symbols {
-                return Err(diag(1, "symbols changed while preparing activation"));
-            }
-            for read in &plan.reads {
-                read.verify(&*self.memory)?;
-            }
-            for write in &plan.writes {
-                let mut before = vec![0; write.bytes.len()];
-                read_exact(&*self.memory, write.address, &mut before)
-                    .map_err(|e| diag(write.line, e))?;
-                record.info.patches.push(PatchInfo {
-                    address: write.address,
-                    expected: before.clone(),
-                    before,
-                    modified: false,
-                    flush_required: false,
-                });
-            }
-            capture_pages(&*self.memory, &mut record, &plan.writes, &plan.protections)?;
-            // New code blocks are complete and flushed before any existing entry point is patched.
-            let mut order: Vec<_> = (0..plan.writes.len()).collect();
-            order.sort_by_key(|&i| {
-                !(in_allocation(&record, plan.writes[i].address)
-                    || within(globals.values(), plan.writes[i].address))
-            });
-            for i in order {
-                cancel.check().map_err(|e| diag(plan.writes[i].line, e))?;
-                make_writable(
-                    &*self.memory,
-                    &mut record,
-                    plan.writes[i].address,
-                    plan.writes[i].bytes.len(),
-                )?;
-                write_patch(
-                    &*self.memory,
-                    &mut record.info.patches[i],
-                    &plan.writes[i].bytes,
-                )?;
-            }
-            for page in &mut record.info.protections {
-                if page.persistent {
-                    set_protection(&*self.memory, page, PageProtection::EXECUTE_READ_WRITE)?;
-                } else {
-                    set_protection(&*self.memory, page, page.before)?;
-                }
-            }
-            published.extend(plan.publish.clone());
-            published.extend(plan.global_publish);
-            for name in plan.global_remove {
-                published.remove(&name);
-            }
-            record.info.symbols = plan.publish;
+            self.commit_enable(&mut record, &plan, expanded, &symbols, &globals, cancel)?;
             // Successful global writes belong to the session, not to this activation.
             record
                 .info
@@ -383,9 +444,23 @@ impl Engine {
                     },
                 );
             }
+            record.global_rollback.clear();
             record.info.state = ActivationState::Enabled;
+            record.stop_opportunity = true;
             Ok(())
         })();
+        if let Err(error) = &result
+            && record.threads_started
+        {
+            let mut failure = error.clone();
+            failure.message = format!(
+                "{}; activation {} requires disable and recovery",
+                error.message, handle.id
+            );
+            record.info.error = Some(failure.to_string());
+            self.active.insert(handle.id, record);
+            return Err(failure);
+        }
         if check || result.is_err() {
             let restoration = self.restore(&mut record);
             if let Err(cleanup) = restoration {
@@ -431,12 +506,13 @@ impl Engine {
                         || plan
                             .protections
                             .iter()
-                            .any(|&(a, n)| overlaps(a, n, page.address, 4096)))
+                            .any(|p| overlaps(p.address, p.size, page.address, 4096)))
                 {
                     return Err(diag(1, "page protection is owned by another activation"));
                 }
             }
-            for &(a, n) in &plan.protections {
+            for protection in &plan.protections {
+                let (a, n) = (protection.address, protection.size);
                 // fullaccess changes complete pages, including its partial final page.
                 let size = (n + (a & 4095) as usize).div_ceil(4096) * 4096;
                 if other
@@ -457,136 +533,17 @@ impl Engine {
         expanded: Option<&str>,
         cancel: &Cancellation,
     ) -> AaResult<()> {
-        self.validate_handle(handle)?;
-        let Some(mut record) = self.active.remove(&handle.id) else {
-            return Ok(());
-        };
-        let result = (|| {
-            if !self.memory.is_alive() {
-                return self.forget_exited(&mut record);
-            }
-            if self.identity()? != record.info.target {
-                return Err(diag(1, "target creation identity changed"));
-            }
-            if record.info.state == ActivationState::RecoveryRequired || record.patches_removed {
-                return self.restore(&mut record);
-            }
-            let mut desired: Vec<Vec<u8>> = record
-                .info
-                .patches
-                .iter()
-                .map(|p| p.before.clone())
-                .collect();
-            let mut global_publish = BTreeMap::new();
-            let mut global_remove = BTreeSet::new();
-            if let Some(source) = expanded {
-                let symbols = self.symbols.read().map_err(|e| diag(1, e))?.clone();
-                let globals = self.global_snapshot()?;
-                let plan = prepare(
-                    &self.memory,
-                    &symbols,
-                    source,
-                    &record.locals,
-                    Resources {
-                        private: &mut record.info.allocations,
-                        globals: &globals,
-                        created: &mut record.new_globals,
-                    },
-                    true,
-                    cancel,
-                )?;
-                self.overlap(&plan)?;
-                for read in &plan.reads {
-                    read.verify(&*self.memory)?;
-                }
-                if !plan.publish.is_empty() {
-                    return Err(diag(1, "disable cannot publish new symbols"));
-                }
-                global_publish = plan.global_publish;
-                global_remove = plan.global_remove;
-                capture_pages(&*self.memory, &mut record, &plan.writes, &plan.protections)?;
-                for write in plan.writes {
-                    if in_allocation(&record, write.address) {
-                        continue;
-                    }
-                    let mut start = write.address;
-                    let limit = write.address + write.bytes.len() as u64;
-                    while start < limit {
-                        if let Some((i, patch)) =
-                            record.info.patches.iter().enumerate().find(|(_, p)| {
-                                start >= p.address && start < p.address + p.before.len() as u64
-                            })
-                        {
-                            let end = limit.min(patch.address + patch.before.len() as u64);
-                            desired[i]
-                                [(start - patch.address) as usize..(end - patch.address) as usize]
-                                .copy_from_slice(
-                                    &write.bytes[(start - write.address) as usize
-                                        ..(end - write.address) as usize],
-                                );
-                            start = end;
-                        } else {
-                            let end = record
-                                .info
-                                .patches
-                                .iter()
-                                .filter(|p| p.address > start)
-                                .map(|p| p.address)
-                                .min()
-                                .unwrap_or(limit)
-                                .min(limit);
-                            let mut before = vec![0; (end - start) as usize];
-                            read_exact(&*self.memory, start, &mut before)
-                                .map_err(|e| diag(write.line, e))?;
-                            record.info.patches.push(PatchInfo {
-                                address: start,
-                                expected: before.clone(),
-                                before,
-                                modified: false,
-                                flush_required: false,
-                            });
-                            desired.push(
-                                write.bytes[(start - write.address) as usize
-                                    ..(end - write.address) as usize]
-                                    .to_vec(),
-                            );
-                            start = end;
-                        }
-                    }
-                }
-            }
-            // Verify all owned bytes before beginning disable. No claim of multi-address atomicity.
-            for patch in &record.info.patches {
-                if !in_allocation(&record, patch.address) {
-                    verify(&*self.memory, patch.address, &patch.expected)?;
-                }
-            }
-            record.info.state = ActivationState::RecoveryRequired;
-            for i in (0..record.info.patches.len()).rev() {
-                if in_allocation(&record, record.info.patches[i].address) {
-                    continue;
-                }
-                cancel.check().map_err(|e| diag(1, e))?;
-                let address = record.info.patches[i].address;
-                let size = record.info.patches[i].before.len();
-                make_writable(&*self.memory, &mut record, address, size)?;
-                write_patch(&*self.memory, &mut record.info.patches[i], &desired[i])?;
-            }
-            record.patches_removed = true;
-            record.info.patches.clear();
-            // Keep committed symbol operations with the cleanup journal, so a failed
-            // release/protection restoration cannot lose them on the next retry.
-            record.global_publish = global_publish;
-            record.global_remove = global_remove;
-            self.restore(&mut record)
-        })();
-        if let Err(error) = result {
-            record.info.error = Some(error.to_string());
-            self.active.insert(handle.id, record);
-            return Err(error);
-        }
-        self.retired.insert(handle.id);
-        Ok(())
+        self.disable_prepared(handle, expanded.map(PreparedScript::plain).as_ref(), cancel)
+    }
+    pub fn disable_prepared(
+        &mut self,
+        handle: ActivationHandle,
+        expanded: Option<&PreparedScript>,
+        cancel: &Cancellation,
+    ) -> AaResult<()> {
+        self.begin_disable(handle)?;
+        self.stop_prepared(handle, expanded, cancel)?;
+        self.finish_disable(handle, cancel, std::time::Duration::from_secs(5))
     }
     /// Retry conditional restoration; it never evaluates user Lua.
     pub fn recover(&mut self, handle: ActivationHandle) -> AaResult<()> {
@@ -596,7 +553,8 @@ impl Engine {
         }
         self.disable(handle, None, &Cancellation::default())
     }
-    fn forget_exited(&self, record: &mut Activation) -> AaResult<()> {
+    fn forget_exited(&mut self, record: &mut Activation) -> AaResult<()> {
+        self.executions.forget_exited(record.info.target);
         let mut symbols = self.symbols.write().map_err(|e| diag(1, e))?;
         for (name, address) in &record.info.symbols {
             if symbols.get(name) == Some(address) {
@@ -610,14 +568,28 @@ impl Engine {
         record.info.symbols.clear();
         record.global_publish.clear();
         record.global_remove.clear();
+        record.stop_plan = None;
+        for (name, (_, expected)) in std::mem::take(&mut record.global_rollback) {
+            if symbols.get(&name).copied() == expected {
+                symbols.remove(&name);
+            }
+        }
         Ok(())
     }
-    fn restore(&self, record: &mut Activation) -> AaResult<()> {
+    fn restore(&mut self, record: &mut Activation) -> AaResult<()> {
         if !self.memory.is_alive() {
             return self.forget_exited(record);
         }
         if self.identity()? != record.info.target {
             return Err(diag(1, "target identity changed; restoration refused"));
+        }
+        let owns_resources = !record.info.allocations.is_empty()
+            || !record.new_globals.is_empty()
+            || !record.info.patches.is_empty()
+            || !record.info.protections.is_empty()
+            || !record.info.symbols.is_empty();
+        if owns_resources && !self.active_executions(true)?.is_empty() {
+            return Err(diag(1, "active AA threads retain session resources"));
         }
         let mut errors = Vec::new();
         if !record.patches_removed {
@@ -629,7 +601,11 @@ impl Engine {
                     continue;
                 }
                 let address = patch.address;
-                let before = patch.before.clone();
+                let before = record
+                    .cleanup_bytes
+                    .get(i)
+                    .cloned()
+                    .unwrap_or_else(|| patch.before.clone());
                 let result = (|| {
                     verify(&*self.memory, address, &record.info.patches[i].expected)?;
                     make_writable(&*self.memory, record, address, before.len())?;
@@ -641,8 +617,10 @@ impl Engine {
             }
         }
         for page in record.info.protections.iter_mut().rev() {
-            if let Err(e) = set_protection(&*self.memory, page, page.before) {
-                errors.push(e.to_string());
+            let previous = page.expected;
+            match set_protection(&*self.memory, page, page.before) {
+                Ok(()) => self.synchronize_protection(page.address, previous, page.expected),
+                Err(e) => errors.push(e.to_string()),
             }
         }
         if !errors.is_empty() {
@@ -664,15 +642,36 @@ impl Engine {
             symbols.remove(name);
         }
         record.info.symbols.clear();
+        for (name, (_, expected)) in &record.global_rollback {
+            if symbols.get(name).copied() != *expected {
+                return Err(diag(1, format!("global symbol {name} changed ownership")));
+            }
+        }
+        for (name, (before, _)) in std::mem::take(&mut record.global_rollback) {
+            if let Some(address) = before {
+                symbols.insert(name, address);
+            } else {
+                symbols.remove(&name);
+            }
+        }
         for name in record
             .global_publish
             .keys()
             .chain(record.global_remove.iter())
         {
-            if symbols
-                .get(name)
-                .is_some_and(|a| *a != self.globals[name].allocation.address)
-            {
+            if symbols.get(name).is_some_and(|a| {
+                self.globals
+                    .get(name)
+                    .map(|g| g.allocation.address)
+                    .or_else(|| {
+                        record
+                            .new_globals
+                            .iter()
+                            .find(|g| &g.name == name)
+                            .map(|g| g.address)
+                    })
+                    != Some(*a)
+            }) {
                 return Err(diag(1, format!("global symbol {name} changed ownership")));
             }
         }
@@ -729,13 +728,13 @@ fn capture_pages(
     memory: &dyn MemoryAccess,
     record: &mut Activation,
     writes: &[Write],
-    full: &[(u64, usize)],
+    full: &[Protection],
 ) -> AaResult<()> {
     let mut pages = BTreeMap::new();
     for (address, size, persistent) in writes
         .iter()
         .map(|w| (w.address, w.bytes.len(), false))
-        .chain(full.iter().map(|&(a, n)| (a, n, true)))
+        .chain(full.iter().map(|p| (p.address, p.size, true)))
     {
         checked_range(memory, address, size).map_err(|e| diag(1, e))?;
         let end = address

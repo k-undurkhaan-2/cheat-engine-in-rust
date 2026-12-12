@@ -1,0 +1,16 @@
+[
+  "relocated_instructions_execute_and_shared_code_survives_disable_x86_x64",
+  "lua_and_ct_share_globals_and_saved_nested_dependencies_x86_x64",
+  "cli_file_origin_globals_clear_and_command_eof_cleanup",
+  "table_and_target_replacement_release_shared_pool",
+  "target_exit_discards_shared_and_private_resources",
+  "v071::script_extensions_and_saved_binary_assets_share_cli_lua_ct_on_x86_x64",
+  "v071::checks_load_reuse_and_retain_libraries_and_qualified_exports",
+  "v071::asynchronous_workers_receive_all_stops_before_collective_cleanup",
+  "v071::barriers_observe_prior_writes_and_recover_timeout_and_cancellation",
+  "v071::loader_timeout_and_cancellation_keep_operations_until_observed_completion",
+  "v071::denied_native_thread_start_is_queryable_and_releases_unstarted_aa_resources",
+  "v071::native_target_exit_discards_records_without_pid_based_restoration",
+  "v071::cli_native_queries_wait_eof_table_and_target_changes_share_cleanup",
+  "v071::failed_cleanup_retains_original_session_and_eof_retries_without_side_effect_replay"
+]

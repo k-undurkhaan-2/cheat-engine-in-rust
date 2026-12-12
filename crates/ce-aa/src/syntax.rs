@@ -57,15 +57,19 @@ pub(crate) struct Parsed {
     pub lines: Vec<Line>,
     pub defines: BTreeMap<String, String>,
     pub labels: BTreeSet<String>,
+    pub constants: BTreeMap<String, (u64, usize)>,
+    pub ambiguous: BTreeSet<String>,
 }
 pub(crate) fn identifier(s: &str, line: usize) -> AaResult<String> {
     let s = s.trim();
     if s.is_empty()
         || s.len() > 256
-        || !s
-            .chars()
-            .enumerate()
-            .all(|(i, c)| c == '_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit()))
+        || !s.split('.').all(|part| {
+            !part.is_empty()
+                && part.chars().enumerate().all(|(i, c)| {
+                    c == '_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit())
+                })
+        })
     {
         return Err(Diagnostic::new(line, format!("invalid symbol name: {s}")));
     }
@@ -114,9 +118,20 @@ pub(crate) fn parse(source: &str) -> AaResult<Parsed> {
     if source.len() > crate::source::MAX_SOURCE {
         return Err(Diagnostic::new(1, "expanded script exceeds 1 MiB"));
     }
-    let mut out = Parsed::default();
+    let structures = crate::structure::extract(source)?;
+    let source = structures.text.as_str();
+    let mut out = Parsed {
+        constants: structures.constants,
+        ambiguous: structures.ambiguous,
+        ..Parsed::default()
+    };
     let mut comment = false;
-    let mut declarations = BTreeSet::new();
+    let mut declarations: BTreeSet<_> = out
+        .constants
+        .keys()
+        .chain(&out.ambiguous)
+        .cloned()
+        .collect();
     let mut global_declarations = BTreeSet::new();
     for (index, source_line) in source.lines().enumerate() {
         let number = index + 1;
@@ -178,10 +193,10 @@ pub(crate) fn parse(source: &str) -> AaResult<Parsed> {
             let name = text[..open].trim().to_ascii_lowercase();
             let args = arguments(&text[open + 1..text.len() - 1], number)?;
             let expected = match name.as_str() {
-                "define" | "assert" | "aobscan" | "readmem" | "fullaccess" => 2..=2,
+                "define" | "assert" | "aobscan" | "readmem" | "fullaccess" | "loadbinary" => 2..=2,
                 "alloc" | "globalalloc" => 2..=3,
-                "align" => 1..=2,
-                "reassemble" => 1..=1,
+                "align" | "createthreadandwait" => 1..=2,
+                "reassemble" | "createthread" => 1..=1,
                 "include" => {
                     return Err(Diagnostic::new(
                         number,
@@ -309,6 +324,15 @@ pub(crate) fn tokens(text: &str) -> Vec<&str> {
                     break;
                 }
             }
+            if c == '"' && text.as_bytes().get(cursor) == Some(&b'.') {
+                cursor += 1;
+                while cursor < text.len()
+                    && (text.as_bytes()[cursor].is_ascii_alphanumeric()
+                        || matches!(text.as_bytes()[cursor], b'_' | b'.'))
+                {
+                    cursor += 1;
+                }
+            }
         } else if c.is_ascii_alphanumeric() || matches!(c, '_' | '#' | '$') {
             while cursor < text.len() {
                 let n = text.as_bytes()[cursor];
@@ -374,7 +398,8 @@ mod tests {
             1.5f32.to_bits() as u64
         );
         assert!(parse("label(a)\nalloc(a,10)").is_err());
-        assert!(parse("createthread(a)").is_err());
+        assert!(parse("createthread(a)").is_ok());
+        assert!(parse("createthread()").is_err());
         assert!(
             expand(
                 "a",

@@ -16,6 +16,7 @@ pub(super) struct State {
     pub(super) partial: bool,
     pub(super) release_fail: bool,
     pub(super) writes: usize,
+    pub(super) events: Vec<(&'static str, u64)>,
     protects: usize,
     flushes: usize,
     flush_fail: bool,
@@ -113,6 +114,7 @@ impl MemoryAccess for Memory {
     fn write(&self, address: u64, bytes: &[u8]) -> ce_core::Result<usize> {
         let mut state = self.state.lock().unwrap();
         state.writes += 1;
+        state.events.push(("write", address));
         let n = if state.partial {
             state.partial = false;
             bytes.len() / 2
@@ -156,6 +158,7 @@ impl MemoryAccess for Memory {
         if state.release_fail {
             return Err(invalid("mock release failure"));
         }
+        state.events.push(("release", base));
         state.data.remove(&base);
         state.allocations.retain(|&a| a != base);
         Ok(())
@@ -179,9 +182,10 @@ impl MemoryAccess for Memory {
         state.protection.insert(address, protection);
         Ok(())
     }
-    fn flush_instructions(&self, _: u64, _: usize) -> ce_core::Result<()> {
+    fn flush_instructions(&self, address: u64, _: usize) -> ce_core::Result<()> {
         let mut state = self.state.lock().unwrap();
         state.flushes += 1;
+        state.events.push(("flush", address));
         if state.flush_fail {
             return Err(invalid("mock instruction flush failure"));
         }
@@ -226,6 +230,26 @@ fn code_cave_forward_labels_symbols_and_restore_both_architectures() {
             PageProtection(0x20)
         );
         assert!(engine.list().is_empty());
+    }
+}
+
+#[test]
+fn architecture_selects_target_in_direct_engine_calls() {
+    for width in [4, 8] {
+        let memory = Memory::new(width);
+        let mut engine = engine(&memory);
+        let script = "[32-BIT]\n10000:\ndb 32\n[/32-BIT]\n[64-BIT]\n10000:\ndb 64\n[/64-BIT]";
+        let handle = engine
+            .enable(script, script, &Cancellation::default())
+            .unwrap();
+        assert_eq!(
+            memory.bytes(0x10000, 1),
+            [if width == 4 { 0x32 } else { 0x64 }]
+        );
+        engine
+            .disable(handle, None, &Cancellation::default())
+            .unwrap();
+        assert_eq!(memory.bytes(0x10000, 1), [0x90]);
     }
 }
 #[test]

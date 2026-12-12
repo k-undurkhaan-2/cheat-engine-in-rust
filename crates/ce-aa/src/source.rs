@@ -68,6 +68,9 @@ pub struct SourceDocument {
     pub origin: SourceOrigin,
     pub text: String,
     lines: Vec<MappedLine>,
+    binaries: crate::BinaryAssets,
+    binary_bytes: usize,
+    working_directory: PathBuf,
 }
 impl SourceDocument {
     pub fn has_disable_section(&self) -> bool {
@@ -76,10 +79,20 @@ impl SourceDocument {
             .lines()
             .any(|line| matches!(lexer.line(line), SourceLine::Section(false)))
     }
-    pub fn load(
+    pub fn load(source: &str, origin: SourceOrigin, working_directory: &Path) -> AaResult<Self> {
+        Self::load_for_target(
+            source,
+            origin,
+            working_directory,
+            std::mem::size_of::<usize>(),
+        )
+    }
+    /// Select architecture before opening any dependencies or evaluating Lua.
+    pub fn load_for_target(
         source: &str,
         mut origin: SourceOrigin,
         working_directory: &Path,
+        pointer_width: usize,
     ) -> AaResult<Self> {
         if let Some(path) = &origin.path {
             let path = if path.is_absolute() {
@@ -94,9 +107,19 @@ impl SourceDocument {
             origin: origin.clone(),
             text: String::new(),
             lines: Vec::new(),
+            binaries: crate::BinaryAssets::new(),
+            binary_bytes: 0,
+            working_directory: working_directory.to_owned(),
         };
         let mut stack = origin.path.iter().cloned().collect::<Vec<_>>();
-        doc.append(source, &origin, working_directory, &[], &mut stack, 0)?;
+        doc.append(
+            source,
+            &origin,
+            working_directory,
+            &[],
+            &mut stack,
+            pointer_width,
+        )?;
         Ok(doc)
     }
     pub fn diagnostic(&self, error: Diagnostic) -> Diagnostic {
@@ -113,6 +136,24 @@ impl SourceDocument {
                 line,
             })
     }
+    /// Binary dependencies are captured before Lua and keyed to immutable document lines.
+    pub fn binary(&self, line: usize) -> Option<std::sync::Arc<[u8]>> {
+        self.binaries.get(&line).cloned()
+    }
+    pub fn resolve_path(
+        &self,
+        line: usize,
+        literal: &str,
+        extension: Option<&str>,
+    ) -> AaResult<PathBuf> {
+        resolve_path(
+            literal,
+            &self.location(line).origin,
+            &self.working_directory,
+            extension,
+        )
+        .map_err(|e| self.diagnostic(Diagnostic { line, ..e }))
+    }
     fn append(
         &mut self,
         source: &str,
@@ -120,10 +161,21 @@ impl SourceDocument {
         cwd: &Path,
         trace: &[SourceLocation],
         stack: &mut Vec<PathBuf>,
-        depth: usize,
+        pointer_width: usize,
     ) -> AaResult<()> {
+        let depth = trace.len();
+        let filtered = filter_architecture(source, pointer_width).map_err(|error| {
+            MappedLine {
+                location: SourceLocation {
+                    origin: origin.clone(),
+                    line: error.line,
+                },
+                trace: trace.to_vec(),
+            }
+            .diagnostic(error)
+        })?;
         let mut lexer = Lexer::default();
-        for (index, raw) in source.lines().enumerate() {
+        for (index, raw) in filtered.lines().enumerate() {
             let mapped = MappedLine {
                 location: SourceLocation {
                     origin: origin.clone(),
@@ -147,6 +199,42 @@ impl SourceDocument {
             };
             if let SourceLine::Asm(text) = &kind {
                 let text = text.trim();
+                if let Some(open) = text.find('(')
+                    && text[..open].trim().eq_ignore_ascii_case("loadbinary")
+                {
+                    let bytes = (|| {
+                        if !text.ends_with(')') {
+                            return Err(Diagnostic::new(1, "loadbinary must end with ')'"));
+                        }
+                        let args = crate::syntax::arguments(&text[open + 1..text.len() - 1], 1)?;
+                        if args.len() != 2 {
+                            return Err(Diagnostic::new(
+                                1,
+                                "loadbinary expects an address and literal path",
+                            ));
+                        }
+                        let path = resolve_path(&args[1], origin, cwd, None)?;
+                        let mut bytes = Vec::new();
+                        std::fs::File::open(&path)
+                            .and_then(|f| {
+                                f.take((crate::syntax::MAX_BYTES - self.binary_bytes + 1) as u64)
+                                    .read_to_end(&mut bytes)
+                            })
+                            .map_err(|e| {
+                                Diagnostic::new(1, format!("loadbinary {}: {e}", path.display()))
+                            })?;
+                        if self.binary_bytes + bytes.len() > crate::syntax::MAX_BYTES {
+                            return Err(Diagnostic::new(
+                                1,
+                                "binary dependency snapshots exceed 16 MiB",
+                            ));
+                        }
+                        Ok(bytes)
+                    })()
+                    .map_err(|e| mapped.diagnostic(e))?;
+                    self.binary_bytes += bytes.len();
+                    self.binaries.insert(self.lines.len() + 1, bytes.into());
+                }
                 if let Some(open) = text.find('(')
                     && text[..open].trim().eq_ignore_ascii_case("include")
                 {
@@ -219,7 +307,7 @@ impl SourceDocument {
                         cwd,
                         &nested_trace,
                         stack,
-                        depth + 1,
+                        pointer_width,
                     )?;
                     stack.pop();
                     continue;
@@ -241,6 +329,95 @@ impl SourceDocument {
         }
         Ok(())
     }
+}
+
+fn resolve_path(
+    literal: &str,
+    origin: &SourceOrigin,
+    cwd: &Path,
+    extension: Option<&str>,
+) -> AaResult<PathBuf> {
+    let mut name = literal.trim();
+    if name.starts_with(['\'', '"']) {
+        if name.len() < 2 || name.as_bytes().first() != name.as_bytes().last() {
+            return Err(Diagnostic::new(1, "unterminated dependency path"));
+        }
+        name = &name[1..name.len() - 1];
+    }
+    if name.is_empty() || name.contains('\0') {
+        return Err(Diagnostic::new(1, "invalid dependency path"));
+    }
+    let mut path = PathBuf::from(name);
+    if let Some(extension) = extension
+        && path.extension().is_none_or(|s| s.is_empty())
+    {
+        path.set_extension(extension);
+    }
+    if !path.is_absolute() {
+        path = origin
+            .path
+            .as_ref()
+            .and_then(|p| p.parent())
+            .unwrap_or(cwd)
+            .join(path);
+    }
+    Ok(std::fs::canonicalize(&path).unwrap_or(path))
+}
+
+/// Remove inactive architecture blocks without changing line positions.
+/// Blocks are local to a source file and cannot straddle ENABLE/DISABLE.
+pub fn filter_architecture(source: &str, pointer_width: usize) -> AaResult<String> {
+    if !matches!(pointer_width, 4 | 8) {
+        return Err(Diagnostic::new(1, "target pointer width must be 4 or 8"));
+    }
+    if source.len() > MAX_SOURCE {
+        return Err(Diagnostic::new(1, "script exceeds 1 MiB"));
+    }
+    let mut lexer = Lexer::default();
+    let mut blocks: Vec<(usize, usize)> = Vec::new();
+    let mut output = String::new();
+    for (index, raw) in source.lines().enumerate() {
+        let line = index + 1;
+        let kind = lexer.line(raw);
+        let marker = match &kind {
+            SourceLine::Asm(text) => match text.trim().to_ascii_lowercase().as_str() {
+                "[32-bit]" => Some((4, true)),
+                "[64-bit]" => Some((8, true)),
+                "[/32-bit]" => Some((4, false)),
+                "[/64-bit]" => Some((8, false)),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some((width, opening)) = marker {
+            if opening {
+                if blocks.len() == MAX_DEPTH {
+                    return Err(Diagnostic::new(line, "architecture nesting exceeds 32"));
+                }
+                blocks.push((width, line));
+            } else if blocks.pop().is_none_or(|(expected, _)| expected != width) {
+                return Err(Diagnostic::new(
+                    line,
+                    "unmatched or crossed architecture block",
+                ));
+            }
+        } else {
+            if matches!(kind, SourceLine::Section(_)) && !blocks.is_empty() {
+                return Err(Diagnostic::new(
+                    line,
+                    "architecture blocks cannot cross sections",
+                ));
+            }
+            if blocks.iter().all(|(width, _)| *width == pointer_width) {
+                output.push_str(raw);
+            }
+        }
+        output.push('\n');
+    }
+    if let Some((_, line)) = blocks.last() {
+        return Err(Diagnostic::new(*line, "unclosed architecture block"));
+    }
+    Ok(output)
 }
 
 pub(crate) enum SourceLine {
@@ -284,6 +461,11 @@ impl Lexer {
                 if c == q {
                     quote = None;
                 }
+            } else if c == '(' && visible.trim().eq_ignore_ascii_case("luacall") {
+                // Lua owns every remaining character, including braces, quotes and comments.
+                visible.push(c);
+                visible.extend(chars);
+                return SourceLine::Asm(visible);
             } else if c == ';' || (c == '/' && chars.peek() == Some(&'/')) {
                 break;
             } else if c == '{' && chars.peek() != Some(&'$') {
@@ -364,6 +546,18 @@ impl Lexer {
     }
 }
 
+/// Visible assembly for each source line, with one shared comment/language state.
+pub fn assembly_lines(source: &str) -> Vec<Option<String>> {
+    let mut lexer = Lexer::default();
+    source
+        .lines()
+        .map(|line| match lexer.line(line) {
+            SourceLine::Asm(visible) => Some(visible),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Mode markers outside comments and Lua strings, retaining input line positions.
 pub fn language_markers(source: &str) -> Vec<Option<bool>> {
     let mut lexer = Lexer::default();
@@ -379,6 +573,69 @@ pub fn language_markers(source: &str) -> Vec<Option<bool>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn architecture_filters_dependencies_and_preserves_locations() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("selected.cea"),
+            "[64-BIT]\n10000:\ndb 64\n[/64-BIT]",
+        )
+        .unwrap();
+        let source = "[32-BIT]\ninclude(missing)\n{$lua}\nerror('inactive')\n{$asm}\n[/32-BIT]\n[64-BIT]\ninclude(selected)\n[/64-BIT]";
+        let doc = SourceDocument::load_for_target(
+            source,
+            SourceOrigin::file(dir.path().join("root.cea")),
+            dir.path(),
+            8,
+        )
+        .unwrap();
+        assert!(!doc.text.contains("missing"));
+        assert!(!doc.text.contains("error"));
+        let line = doc.text.lines().position(|s| s == "db 64").unwrap() + 1;
+        let diagnostic = doc.diagnostic(Diagnostic::new(line, "test"));
+        assert_eq!(diagnostic.line, 3);
+        assert_eq!(diagnostic.include_trace[0].line, 8);
+        assert!(
+            diagnostic
+                .origin
+                .unwrap()
+                .path
+                .unwrap()
+                .ends_with("selected.cea")
+        );
+        assert!(
+            SourceDocument::load_for_target(source, SourceOrigin::default(), dir.path(), 4)
+                .is_err()
+        );
+    }
+    #[test]
+    fn architecture_rejects_unbalanced_crossed_and_cross_section_blocks() {
+        for source in [
+            "[32-BIT]",
+            "[/64-BIT]",
+            "[32-BIT]\n[/64-BIT]",
+            "[32-BIT]\n[DISABLE]\n[/32-BIT]",
+        ] {
+            assert!(filter_architecture(source, 8).is_err(), "{source}");
+        }
+        assert!(
+            filter_architecture(&"[64-BIT]\n".repeat(33), 8)
+                .unwrap_err()
+                .message
+                .contains("32")
+        );
+        let source = "[64-BIT]\n[32-BIT]\nnever\n[/32-BIT]\nselected\n[/64-BIT]";
+        assert_eq!(
+            filter_architecture(source, 8).unwrap(),
+            "\n\n\n\nselected\n\n"
+        );
+        assert_eq!(filter_architecture(source, 4).unwrap(), "\n".repeat(6));
+        assert!(
+            filter_architecture("{$lua}\nlocal s = [[\n[32-BIT]\n]]\n{$asm}", 8)
+                .unwrap()
+                .contains("[32-BIT]")
+        );
+    }
     #[test]
     fn nested_includes_snapshot_both_sections_and_map_diagnostics() {
         let dir = tempfile::tempdir().unwrap();

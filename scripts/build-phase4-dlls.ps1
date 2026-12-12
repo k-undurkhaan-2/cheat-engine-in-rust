@@ -52,6 +52,9 @@ try {
         Build-Dll cer-log cer_log.cpp
         Build-Dll regions regions.cpp
         Build-Dll probe probe.cpp
+        Build-Dll aa_fixture aa_fixture.cpp
+        Build-Dll aa_slow aa_fixture.cpp @('/DAA_LOAD_DELAY=1500')
+        Build-Dll aa_timeout aa_fixture.cpp @('/DAA_LOAD_DELAY=35000')
         Build-Dll dependency dependency.cpp
         Build-Dll dependent dependent.cpp @('dependency.lib')
     } finally { Pop-Location }

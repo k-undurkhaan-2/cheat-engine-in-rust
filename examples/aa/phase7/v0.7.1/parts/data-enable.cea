@@ -1,0 +1,13 @@
+globalalloc(compat_data,Packet_size)
+loadbinary(compat_data+Packet.Payload,../assets/payload.bin)
+compat_data:
+dd Packet_size
+[32-BIT]
+compat_data+Packet.Architecture:
+db 20
+[/32-BIT]
+[64-BIT]
+compat_data+Packet.Architecture:
+db 40
+[/64-BIT]
+luacall(phase7_calls = (phase7_calls or 0) + 1)

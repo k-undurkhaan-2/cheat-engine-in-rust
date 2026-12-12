@@ -1,16 +1,37 @@
 mod backend;
 mod engine;
+mod execution;
+pub use execution::{
+    AaExecutor, ExecutionInfo, ExecutionKind, ExecutionProgress, ExecutionSource, ExecutionState,
+    ExportSymbol, LibraryInfo, UnsupportedExecutor, library_argument,
+};
+mod inline;
+pub use inline::inline_lua;
 mod planner;
 mod relocate;
+mod script;
 mod source;
+pub use script::{BinaryAssets, PreparedScript};
+mod structure;
 mod syntax;
 pub use engine::*;
-pub use source::{SourceDocument, SourceLocation, SourceOrigin, language_markers};
+pub use source::{
+    SourceDocument, SourceLocation, SourceOrigin, assembly_lines, filter_architecture,
+    language_markers,
+};
 pub use syntax::section;
+#[cfg(test)]
+mod barrier_tests;
+#[cfg(test)]
+mod binary_tests;
+#[cfg(test)]
+mod execution_tests;
 #[cfg(test)]
 mod phase7_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod thread_tests;
 pub use backend::{AssemblyOutput, SourcePosition, assemble, assemble_with_map};
 use serde::{Deserialize, Serialize};
 

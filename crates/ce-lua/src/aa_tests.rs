@@ -5,6 +5,7 @@ struct Mock {
     bytes: Mutex<Vec<u8>>,
     protection: Mutex<PageProtection>,
     alive: AtomicBool,
+    created: std::sync::atomic::AtomicU64,
     allocations: Mutex<std::collections::BTreeSet<u64>>,
 }
 impl MemoryAccess for Mock {
@@ -12,7 +13,7 @@ impl MemoryAccess for Mock {
         77
     }
     fn creation_time(&self) -> Result<u64> {
-        Ok(100)
+        Ok(self.created.load(Ordering::Relaxed))
     }
     fn pointer_width(&self) -> usize {
         8
@@ -81,6 +82,7 @@ fn runtime() -> (LuaRuntime, Arc<Mock>) {
         bytes: Mutex::new(vec![0x90; 4096]),
         protection: Mutex::new(PageProtection(0x20)),
         alive: AtomicBool::new(true),
+        created: std::sync::atomic::AtomicU64::new(100),
         allocations: Mutex::default(),
     });
     (
@@ -95,6 +97,242 @@ fn table(runtime: &LuaRuntime, script: &str) {
     ct.set(id, "script", script).unwrap();
     *runtime.context.table.lock().unwrap() = ct;
 }
+
+#[test]
+fn inactive_architecture_has_no_lua_or_dependency_side_effects() {
+    let (mut r, memory) = runtime();
+    r.execute(
+        r#"
+        local script = [=[
+[32-BIT]
+include(must_not_exist)
+{$lua}
+error('inactive architecture')
+{$asm}
+[/32-BIT]
+[64-BIT]
+{$lua}
+architecture_visits = (architecture_visits or 0) + 1
+{$asm}
+10000:
+db 64
+[/64-BIT]
+]=]
+        assert(autoAssembleCheck(script))
+        assert(architecture_visits == 1)
+        local ok, info = autoAssemble(script)
+        assert(ok, info)
+        assert(architecture_visits == 2 and readByte(0x10000) == 0x64)
+        assert(autoAssemble(script, false, info))
+    "#,
+        "architecture branches",
+    )
+    .unwrap();
+    assert_eq!(memory.bytes.lock().unwrap()[0], 0x90);
+}
+
+#[test]
+fn library_checks_inline_order_ct_and_failures_share_the_executor() {
+    struct Backend {
+        calls: Mutex<Vec<ce_aa::ExecutionInfo>>,
+        symbols: Symbols,
+    }
+    impl ce_aa::AaExecutor for Backend {
+        fn start(&self, request: &ce_aa::ExecutionInfo) -> Result<ce_aa::ExecutionProgress> {
+            assert_eq!(
+                self.symbols.read().unwrap().get("before_library"),
+                Some(&17)
+            );
+            assert_eq!(
+                request.path.as_ref().unwrap().file_name().unwrap(),
+                "fixture.dll"
+            );
+            let mut calls = self.calls.lock().unwrap();
+            let reused = !calls.is_empty();
+            calls.push(request.clone());
+            Ok(ce_aa::ExecutionProgress::Completed {
+                exit_code: Some(0x8000_0000),
+                library: Some(ce_aa::LibraryInfo {
+                    target: request.target,
+                    path: request.path.clone().unwrap(),
+                    base: 0x1_8000_0000,
+                    reused,
+                }),
+            })
+        }
+        fn poll(&self, _: u64, _: ProcessIdentity) -> Result<ce_aa::ExecutionProgress> {
+            unreachable!()
+        }
+        fn exports(&self, _: ProcessIdentity) -> Result<Vec<ce_aa::ExportSymbol>> {
+            Ok(vec![ce_aa::ExportSymbol {
+                module: "fixture.dll".into(),
+                name: "Sample".into(),
+                address: 0x10040,
+            }])
+        }
+        fn forget_exited(&self, _: ProcessIdentity) {}
+    }
+    let (_, memory) = runtime();
+    let context = ScriptContext::new(memory.clone());
+    let backend = Arc::new(Backend {
+        calls: Mutex::default(),
+        symbols: context.symbols.clone(),
+    });
+    let mut r = LuaRuntime::with_aa_executor(context, backend.clone()).unwrap();
+    let script = r#"[ENABLE]
+[32-BIT]
+loadlibrary(missing)
+luacall(error('inactive'))
+[/32-BIT]
+define(fixture,never_expand_this_filename)
+luacall(registerSymbol('before_library',17))
+loadlibrary(fixture)
+luacall(assert(cer.aaLibraries()[1].base == 0x180000000); checked = syntaxcheck)
+10000:
+dq "fixture.dll".Sample
+[DISABLE]
+loadlibrary(fixture)
+"#;
+    r.lua.globals().set("script", script).unwrap();
+    r.execute("syntaxcheck='saved'; assert(autoAssembleCheck(script)); assert(checked==true and syntaxcheck=='saved'); assert(#cer.aaExecutions()==1); assert(cer.aaWait(cer.aaExecutions()[1].id).state=='completed')", "library check").unwrap();
+    assert_eq!(&memory.bytes.lock().unwrap()[..8], &[0x90; 8]);
+    table(&r, script);
+    r.execute("local record=getAddressList().getMemoryRecordByID(1); record.Active=true; assert(readQword(0x10000)==0x10040 and not checked); record.Active=false; assert(#cer.aaLibraries()==1)", "library CT").unwrap();
+    assert_eq!(&memory.bytes.lock().unwrap()[..8], &[0x90; 8]);
+    assert_eq!(backend.calls.lock().unwrap().len(), 3);
+    assert!(r.aa_enable("loadlibrary(fixture)\ninvalid_opcode").is_err());
+    assert_eq!(r.aa_libraries().unwrap().len(), 1);
+    assert_eq!(r.aa_executions().unwrap().len(), 4);
+    assert!(r.aa_list().unwrap().is_empty());
+    assert_eq!(
+        r.lua.globals().get::<String>("syntaxcheck").unwrap(),
+        "saved"
+    );
+}
+
+#[test]
+fn structure_layout_is_shared_by_lua_checks_and_ct_records() {
+    let (mut r, _) = runtime();
+    let script = "[ENABLE]\nstruct Item\nCount: dd ?\nPointer: dq ?\nendstruct\nalloc(layout_data,Item_size)\nregistersymbol(layout_data)\nlayout_data:\ndd Item_size\ndq Item.Pointer\n[DISABLE]\nunregistersymbol(layout_data)\ndealloc(layout_data)";
+    r.lua.globals().set("layout_script", script).unwrap();
+    r.execute("assert(autoAssembleCheck(layout_script)); local ok, info = autoAssemble(layout_script); assert(ok, info); assert(readInteger(getAddress('layout_data')) == 12); assert(autoAssemble(layout_script, false, info))", "structure Lua").unwrap();
+    table(&r, script);
+    r.execute("local record = getAddressList().getMemoryRecordByID(1); record.Active = true; assert(readInteger(getAddress('layout_data')) == 12); record.Active = false", "structure CT").unwrap();
+    assert!(r.aa_list().unwrap().is_empty());
+}
+#[test]
+fn inline_lua_runs_after_blocks_in_source_order_and_restores_check_mode() {
+    let (mut r, memory) = runtime();
+    let source = r#"[ENABLE]
+{AA comment} luacall(order = order .. 'A'; inline_check = syntaxcheck; local t = {x=';{}//)'}; assert(t.x == ';{}//)'))
+{$lua}
+order = (order or '') .. 'B'
+return "luacall(order = order .. 'C'; return 'ignored assembly')"
+{$asm}
+luacall(order = order .. 'D'; assert(9 // 2 == 4); assert([=[)]=] == ')'); --[[ ) ]] )
+10000:
+db 01
+[DISABLE]
+luacall(stopped = (stopped or 0) + 1)
+"#;
+    r.lua.globals().set("script", source).unwrap();
+    r.execute("syntaxcheck='saved'; assert(autoAssembleCheck(script)); assert(order=='BACD' and inline_check==true and syntaxcheck=='saved')", "check inline order").unwrap();
+    assert_eq!(memory.bytes.lock().unwrap()[0], 0x90);
+    r.execute("order=''; local ok; ok, handle = autoAssemble(script); assert(ok, handle); assert(order=='BACD' and inline_check==false and syntaxcheck=='saved'); assert(autoAssemble(script, false, handle)); assert(stopped==1)", "enable inline order").unwrap();
+    table(&r, source);
+    r.execute("local record=getAddressList().getMemoryRecordByID(1); record.Active=true; record.Active=false; assert(stopped==2)", "inline CT").unwrap();
+    assert_eq!(memory.bytes.lock().unwrap()[0], 0x90);
+}
+
+#[test]
+fn binary_dependencies_are_snapshotted_before_lua_and_survive_file_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("enable.bin"), [1, 2, 3]).unwrap();
+    std::fs::write(dir.path().join("disable.bin"), [7, 8, 9]).unwrap();
+    let (mut r, memory) = runtime();
+    let source = "[ENABLE]\nluacall(binary_visits=(binary_visits or 0)+1)\nloadbinary(10000,enable.bin)\n[DISABLE]\nloadbinary(10000,disable.bin)";
+    r.aa_check_with_origin(source, SourceOrigin::file(dir.path().join("test.cea")))
+        .unwrap();
+    assert_eq!(&memory.bytes.lock().unwrap()[..3], &[0x90; 3]);
+    table(&r, source);
+    let path = dir.path().join("test.ct");
+    r.context.table.lock().unwrap().save(&path).unwrap();
+    *r.context.table.lock().unwrap() = CheatTable::load(&path).unwrap();
+    r.execute(
+        "record=getAddressList().getMemoryRecordByID(1); record.Active=true",
+        "binary CT enable",
+    )
+    .unwrap();
+    assert_eq!(&memory.bytes.lock().unwrap()[..3], &[1, 2, 3]);
+    std::fs::remove_file(dir.path().join("enable.bin")).unwrap();
+    std::fs::write(dir.path().join("disable.bin"), [0]).unwrap();
+    std::fs::remove_file(dir.path().join("disable.bin")).unwrap();
+    r.execute(
+        "record.Active=false; assert(binary_visits==2)",
+        "binary CT disable snapshot",
+    )
+    .unwrap();
+    assert_eq!(&memory.bytes.lock().unwrap()[..3], &[7, 8, 9]);
+    let error = r
+        .aa_check_with_origin(source, SourceOrigin::file(dir.path().join("test.cea")))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("enable.bin"), "{error}");
+    assert_eq!(r.lua.globals().get::<u32>("binary_visits").unwrap(), 2);
+    let error = r
+        .aa_check("{$lua}\nreturn 'loadbinary(10000,dynamic.bin)'\n{$asm}")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("AA 2:") && error.contains("static dependency snapshot"),
+        "{error}"
+    );
+}
+
+#[test]
+fn inline_lua_errors_keep_file_and_generated_block_locations() {
+    let (mut r, memory) = runtime();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("part.cea"),
+        "\nluacall(error('inline failure'))",
+    )
+    .unwrap();
+    r.execute("syntaxcheck='saved'", "saved mode").unwrap();
+    let error = r
+        .aa_check_with_origin(
+            "include(part)",
+            SourceOrigin::table(dir.path().join("table.ct"), 7),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("part.cea:2:") && error.contains("included from") && error.contains("CT 7"),
+        "{error}"
+    );
+    assert_eq!(
+        r.lua.globals().get::<String>("syntaxcheck").unwrap(),
+        "saved"
+    );
+    let error = r
+        .aa_check("{$lua}\nreturn \"luacall(error('generated failure'))\"\n{$asm}")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("AA 2:") && error.contains("generated failure"),
+        "{error}"
+    );
+    r.execute(r#"
+        assert(not autoAssembleCheck('luacall(error("failure"))'))
+        assert(syntaxcheck == 'saved')
+        local nested = [=[luacall(assert(autoAssembleCheck("10000:\ndb 01")); assert(syntaxcheck==true))]=]
+        assert(autoAssembleCheck(nested))
+        assert(syntaxcheck == 'saved')
+    "#, "inline nested checks").unwrap();
+    assert_eq!(memory.bytes.lock().unwrap()[0], 0x90);
+    assert!(r.aa_list().unwrap().is_empty());
+}
+
 #[test]
 fn mixed_blocks_return_assembly_and_restore_syntaxcheck_after_errors() {
     let (mut r, memory) = runtime();
@@ -335,4 +573,196 @@ fn source_diagnostics_and_dynamic_include_rejection_precede_writes() {
         .unwrap();
     r.aa_disable(id.id).unwrap();
     assert_eq!(r.lua.globals().get::<u32>("visits").unwrap(), 1);
+}
+
+struct WorkerExecutor {
+    memory: Arc<Mock>,
+    requests: Mutex<Vec<ce_aa::ExecutionInfo>>,
+    done: AtomicBool,
+    require_two: bool,
+    premature_wait: AtomicBool,
+}
+impl ce_aa::AaExecutor for WorkerExecutor {
+    fn start(&self, request: &ce_aa::ExecutionInfo) -> Result<ce_aa::ExecutionProgress> {
+        self.requests.lock().unwrap().push(request.clone());
+        Ok(ce_aa::ExecutionProgress::Running)
+    }
+    fn poll(&self, _: u64, _: ProcessIdentity) -> Result<ce_aa::ExecutionProgress> {
+        if self.done.load(Ordering::Relaxed) {
+            return Ok(ce_aa::ExecutionProgress::Completed {
+                exit_code: Some(0),
+                library: None,
+            });
+        }
+        let requests = self.requests.lock().unwrap();
+        let flags: Vec<_> = requests
+            .iter()
+            .map(|r| {
+                let mut flag = [0];
+                read_exact(&*self.memory, r.entry.unwrap() - 1, &mut flag).unwrap();
+                flag[0] == 1
+            })
+            .collect();
+        if self.require_two
+            && flags.len() == 2
+            && flags.iter().any(|b| *b)
+            && !flags.iter().all(|b| *b)
+        {
+            self.premature_wait.store(true, Ordering::Relaxed);
+        }
+        Ok(
+            if (!self.require_two || flags.len() == 2) && flags.iter().all(|b| *b) {
+                ce_aa::ExecutionProgress::Completed {
+                    exit_code: Some(0),
+                    library: None,
+                }
+            } else {
+                ce_aa::ExecutionProgress::Running
+            },
+        )
+    }
+    fn exports(&self, _: ProcessIdentity) -> Result<Vec<ce_aa::ExportSymbol>> {
+        Ok(Vec::new())
+    }
+    fn forget_exited(&self, _: ProcessIdentity) {}
+}
+fn worker_runtime(require_two: bool) -> (LuaRuntime, Arc<WorkerExecutor>) {
+    let (_, memory) = runtime();
+    let backend = Arc::new(WorkerExecutor {
+        memory: memory.clone(),
+        requests: Mutex::default(),
+        done: AtomicBool::new(false),
+        require_two,
+        premature_wait: AtomicBool::new(false),
+    });
+    (
+        LuaRuntime::with_aa_executor(ScriptContext::new(memory), backend.clone()).unwrap(),
+        backend,
+    )
+}
+fn worker_script(name: &str) -> String {
+    format!(
+        "[ENABLE]\nalloc(worker_{name},64)\nlabel(stop_{name})\nlabel(entry_{name})\nregistersymbol(stop_{name})\nworker_{name}:\nstop_{name}:\ndb 0\nentry_{name}:\nret\ncreatethread(entry_{name})\n[DISABLE]\nluacall(stops=(stops or '')..'{name}')\nstop_{name}:\ndb 01\nunregistersymbol(stop_{name})\ndealloc(worker_{name})"
+    )
+}
+#[test]
+fn session_cleanup_stops_every_worker_before_waiting_or_freeing_resources() {
+    let (mut r, backend) = worker_runtime(true);
+    r.aa_enable(&worker_script("a")).unwrap();
+    table(&r, &worker_script("b"));
+    r.execute(
+        "getAddressList().getMemoryRecordByID(1).Active=true",
+        "worker CT",
+    )
+    .unwrap();
+    r.context.cancel.cancel();
+    r.cleanup().unwrap();
+    assert_eq!(r.lua.globals().get::<String>("stops").unwrap(), "ba");
+    assert!(!backend.premature_wait.load(Ordering::Relaxed));
+    assert_eq!(backend.requests.lock().unwrap().len(), 2);
+    assert!(backend.memory.allocations.lock().unwrap().is_empty());
+    assert!(r.aa_list().unwrap().is_empty());
+    assert!(r.context.active_scripts.lock().unwrap().is_empty());
+}
+#[test]
+fn disable_lua_failure_is_recorded_before_execution_and_retry_never_replays_it() {
+    let (mut r, backend) = worker_runtime(false);
+    let source = worker_script("a").replace(
+        "luacall(stops=(stops or '')..'a')",
+        "luacall(stops=(stops or '')..'a'; error('stop failed'))",
+    );
+    let handle = r.aa_enable(&source).unwrap();
+    assert!(r.aa_disable(handle.id).is_err());
+    assert_eq!(r.lua.globals().get::<String>("stops").unwrap(), "a");
+    assert!(!backend.memory.allocations.lock().unwrap().is_empty());
+    backend.done.store(true, Ordering::Relaxed);
+    r.aa_disable(handle.id).unwrap();
+    assert_eq!(r.lua.globals().get::<String>("stops").unwrap(), "a");
+    assert_eq!(backend.requests.lock().unwrap().len(), 1);
+    assert!(backend.memory.allocations.lock().unwrap().is_empty());
+}
+
+#[test]
+fn lua_and_ct_wait_barriers_share_check_and_recovery_semantics() {
+    let (mut r, backend) = worker_runtime(false);
+    let source = worker_script("a").replace(
+        "createthread(entry_a)",
+        "createthreadandwait(entry_a,1)\n10000:\ndb 44",
+    );
+    r.aa_check(&source).unwrap();
+    assert!(backend.requests.lock().unwrap().is_empty());
+    table(&r, &source);
+    assert!(
+        r.execute(
+            "getAddressList().getMemoryRecordByID(1).Active=true",
+            "timed CT"
+        )
+        .is_err()
+    );
+    assert_eq!(backend.memory.bytes.lock().unwrap()[0], 0x90);
+    assert_eq!(r.aa_list().unwrap().len(), 1);
+    assert_eq!(
+        r.aa_executions().unwrap()[0].state,
+        ce_aa::ExecutionState::TimedOut
+    );
+    r.execute(
+        "getAddressList().getMemoryRecordByID(1).Active=false",
+        "stop timed CT",
+    )
+    .unwrap();
+    assert_eq!(backend.requests.lock().unwrap().len(), 1);
+    assert_eq!(r.lua.globals().get::<String>("stops").unwrap(), "a");
+    backend.done.store(true, Ordering::Relaxed);
+    r.lua
+        .globals()
+        .set("barrier_source", source.replace(",1)", ",0)"))
+        .unwrap();
+    r.execute("local ok,h=autoAssemble(barrier_source); assert(ok,h); assert(readByte(0x10000)==0x44); assert(cer.aaExecutions()[2].kind=='create_thread_and_wait'); assert(autoAssemble('',false,h))", "Lua barrier").unwrap();
+    assert_eq!(backend.requests.lock().unwrap().len(), 2);
+    assert!(backend.memory.allocations.lock().unwrap().is_empty());
+}
+
+#[test]
+fn generated_assembly_comments_and_inactive_blocks_cannot_start_inline_side_effects() {
+    let (mut r, backend) = worker_runtime(false);
+    let source = r#"{$lua}
+return [=[
+{
+luacall(error('commented inline code'))
+loadlibrary(missing-commented-library)
+}
+[32-BIT]
+luacall(error('inactive generated inline code'))
+loadlibrary(missing-inactive-library)
+[/32-BIT]
+{leading comment} luacall(generated_inline_ok=true)
+]=]
+{$asm}"#;
+    r.aa_check(source).unwrap();
+    assert!(r.lua.globals().get::<bool>("generated_inline_ok").unwrap());
+    assert!(backend.requests.lock().unwrap().is_empty());
+    assert!(r.aa_executions().unwrap().is_empty());
+}
+
+#[test]
+fn changed_target_identity_refuses_stop_lua_before_any_side_effects() {
+    let (mut r, backend) = worker_runtime(false);
+    let handle = r.aa_enable(&worker_script("a")).unwrap();
+    backend.memory.created.store(101, Ordering::Relaxed);
+    assert!(
+        r.aa_disable(handle.id)
+            .unwrap_err()
+            .to_string()
+            .contains("identity changed")
+    );
+    assert!(
+        r.lua
+            .globals()
+            .get::<Option<String>>("stops")
+            .unwrap()
+            .is_none()
+    );
+    backend.memory.created.store(100, Ordering::Relaxed);
+    r.aa_disable(handle.id).unwrap();
+    assert_eq!(r.lua.globals().get::<String>("stops").unwrap(), "a");
 }
