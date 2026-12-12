@@ -227,6 +227,15 @@ pub(crate) fn prepare(
             .entry(module.name.to_ascii_lowercase())
             .or_insert(module.base);
     }
+    for (name, &(value, line)) in &parsed.constants {
+        if symbols.contains_key(name) && seed.get(name) != Some(&value) {
+            return Err(diag(
+                line,
+                format!("structure symbol conflicts with existing symbol: {name}"),
+            ));
+        }
+        symbols.insert(name.clone(), value);
+    }
     let mut lines = Vec::new();
     for line in &parsed.lines {
         let kind = match &line.kind {
@@ -240,12 +249,32 @@ pub(crate) fn prepare(
             Kind::Instruction(s) => Kind::Instruction(expand(s, &parsed.defines, line.number)?),
             Kind::Data(w, s) => Kind::Data(*w, expand(s, &parsed.defines, line.number)?),
         };
+        let expressions: Vec<&str> = match &kind {
+            Kind::Directive(_, args) => args.iter().map(String::as_str).collect(),
+            Kind::Origin(s) | Kind::Instruction(s) | Kind::Data(_, s) => vec![s],
+        };
+        for expression in expressions {
+            for token in tokens(expression) {
+                if parsed.ambiguous.contains(&token.to_ascii_lowercase()) {
+                    return Err(diag(
+                        line.number,
+                        format!("ambiguous structure field: {token}; use Name.Field"),
+                    ));
+                }
+            }
+        }
         lines.push(Line {
             number: line.number,
             kind,
         });
     }
     let mut owned = seed.clone();
+    owned.extend(
+        parsed
+            .constants
+            .iter()
+            .map(|(name, &(value, _))| (name.clone(), value)),
+    );
     let mut publish_names = BTreeSet::new();
     // Resolve AOBs and assertions before any allocation or write.
     for line in &lines {
@@ -306,7 +335,11 @@ pub(crate) fn prepare(
             "alloc" | "globalalloc" => {
                 let global = name == "globalalloc";
                 let key = identifier(&args[0], n)?;
-                let size = bounded(number(&args[1], true, n)?, n)?;
+                let size = bounded(
+                    number(&args[1], true, n)
+                        .or_else(|_| eval(&args[1], &**memory, &symbols, n))?,
+                    n,
+                )?;
                 if global
                     && let Some(allocation) = globals
                         .get(&key)

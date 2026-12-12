@@ -3,6 +3,7 @@ mod engine;
 mod planner;
 mod relocate;
 mod source;
+mod structure;
 mod syntax;
 pub use engine::*;
 pub use source::{

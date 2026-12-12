@@ -57,15 +57,19 @@ pub(crate) struct Parsed {
     pub lines: Vec<Line>,
     pub defines: BTreeMap<String, String>,
     pub labels: BTreeSet<String>,
+    pub constants: BTreeMap<String, (u64, usize)>,
+    pub ambiguous: BTreeSet<String>,
 }
 pub(crate) fn identifier(s: &str, line: usize) -> AaResult<String> {
     let s = s.trim();
     if s.is_empty()
         || s.len() > 256
-        || !s
-            .chars()
-            .enumerate()
-            .all(|(i, c)| c == '_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit()))
+        || !s.split('.').all(|part| {
+            !part.is_empty()
+                && part.chars().enumerate().all(|(i, c)| {
+                    c == '_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit())
+                })
+        })
     {
         return Err(Diagnostic::new(line, format!("invalid symbol name: {s}")));
     }
@@ -114,9 +118,20 @@ pub(crate) fn parse(source: &str) -> AaResult<Parsed> {
     if source.len() > crate::source::MAX_SOURCE {
         return Err(Diagnostic::new(1, "expanded script exceeds 1 MiB"));
     }
-    let mut out = Parsed::default();
+    let structures = crate::structure::extract(source)?;
+    let source = structures.text.as_str();
+    let mut out = Parsed {
+        constants: structures.constants,
+        ambiguous: structures.ambiguous,
+        ..Parsed::default()
+    };
     let mut comment = false;
-    let mut declarations = BTreeSet::new();
+    let mut declarations: BTreeSet<_> = out
+        .constants
+        .keys()
+        .chain(&out.ambiguous)
+        .cloned()
+        .collect();
     let mut global_declarations = BTreeSet::new();
     for (index, source_line) in source.lines().enumerate() {
         let number = index + 1;

@@ -11,6 +11,7 @@ CMake >= 3.31; runtime execution requires no compiler or external assembler.
 | `[ENABLE]`, `[DISABLE]` | Common preamble applies to either section; source line positions are retained |
 | `[32-BIT]`, `[64-BIT]` | Paired `[/32-BIT]` / `[/64-BIT]` blocks select the target pointer width before dependency reads or Lua; nesting is bounded to 32, blocks cannot cross files or sections |
 | `define`, `label` | Token expansion, declared forward labels, duplicate/cycle errors |
+| `struct Name` / `endstruct` (`ends`) | Field labels, `db/dw/dd/dq ?`, consecutive placeholders, decimal `resb/resw/resd/resq` counts; generates `Name.Field`, `Name_size`, and unique field aliases without allocating or writing memory. Ambiguous short names require qualification; duplicate fields, existing-symbol collisions and overflow fail explicitly. |
 | `alloc(name,size[,near])` | Decimal size by default, x86 bounds, bounded x64 rel32-near allocation |
 | `globalalloc(name,size[,near])` | Session pool; same name/size reuses the address, first allocation registers a symbol; near only affects first placement |
 | `dealloc` | Owned allocations only; release occurs after patch withdrawal |

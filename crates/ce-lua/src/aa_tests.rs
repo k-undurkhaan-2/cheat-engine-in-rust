@@ -128,6 +128,17 @@ db 64
     .unwrap();
     assert_eq!(memory.bytes.lock().unwrap()[0], 0x90);
 }
+
+#[test]
+fn structure_layout_is_shared_by_lua_checks_and_ct_records() {
+    let (mut r, _) = runtime();
+    let script = "[ENABLE]\nstruct Item\nCount: dd ?\nPointer: dq ?\nendstruct\nalloc(layout_data,Item_size)\nregistersymbol(layout_data)\nlayout_data:\ndd Item_size\ndq Item.Pointer\n[DISABLE]\nunregistersymbol(layout_data)\ndealloc(layout_data)";
+    r.lua.globals().set("layout_script", script).unwrap();
+    r.execute("assert(autoAssembleCheck(layout_script)); local ok, info = autoAssemble(layout_script); assert(ok, info); assert(readInteger(getAddress('layout_data')) == 12); assert(autoAssemble(layout_script, false, info))", "structure Lua").unwrap();
+    table(&r, script);
+    r.execute("local record = getAddressList().getMemoryRecordByID(1); record.Active = true; assert(readInteger(getAddress('layout_data')) == 12); record.Active = false", "structure CT").unwrap();
+    assert!(r.aa_list().unwrap().is_empty());
+}
 #[test]
 fn mixed_blocks_return_assembly_and_restore_syntaxcheck_after_errors() {
     let (mut r, memory) = runtime();

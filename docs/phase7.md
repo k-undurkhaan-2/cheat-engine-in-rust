@@ -185,3 +185,24 @@ line and include chain. Architecture-looking text inside Lua strings or comments
 is ordinary Lua content. Rust callers loading a source snapshot should use
 `SourceDocument::load_for_target` with the target pointer width; the original
 `load` entry point retains host-width selection for compatibility.
+
+## Structure offsets (0.7.1)
+
+Structures define packed offsets without allocating or writing memory. Add
+padding explicitly with placeholders or reserve counts; reserve counts are
+decimal. Field names are case insensitive. Qualify a field when multiple
+structures use its name; an ambiguous short name is rejected when referenced.
+
+```text
+struct Packet
+Tag: db ?
+Count: dd ?
+Values: resq 2
+endstruct
+```
+
+This declares `Packet.Tag = 0`, `Packet.Count = 1`, `Packet.Values = 5` and
+`Packet_size = 21`, plus unique `Tag`, `Count` and `Values` aliases. The `ends`
+terminator is also accepted. Use `alloc(packet_data,Packet_size)` separately
+when storage is needed. Existing registered symbols are never replaced by
+structure aliases; duplicate fields and size arithmetic overflow are errors.
