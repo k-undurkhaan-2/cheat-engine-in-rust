@@ -99,8 +99,7 @@ impl AaExecutor for NativeAaExecutor {
                 if path_bytes[..path_bytes.len() - 2]
                     .as_chunks::<2>()
                     .0
-                    .iter()
-                    .any(|b| *b == [0, 0])
+                    .contains(&[0, 0])
                 {
                     return Err(invalid("library path contains NUL"));
                 }
