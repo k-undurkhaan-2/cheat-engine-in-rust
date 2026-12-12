@@ -546,6 +546,18 @@ impl Lexer {
     }
 }
 
+/// Visible assembly for each source line, with one shared comment/language state.
+pub fn assembly_lines(source: &str) -> Vec<Option<String>> {
+    let mut lexer = Lexer::default();
+    source
+        .lines()
+        .map(|line| match lexer.line(line) {
+            SourceLine::Asm(visible) => Some(visible),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Mode markers outside comments and Lua strings, retaining input line positions.
 pub fn language_markers(source: &str) -> Vec<Option<bool>> {
     let mut lexer = Lexer::default();

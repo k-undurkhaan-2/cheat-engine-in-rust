@@ -154,8 +154,16 @@ fn expand(
             flush(&mut block, first, &mut expansion)?;
         }
         // CE expands every Lua block first, then processes inline calls in source order.
+        let filtered = ce_aa::filter_architecture(&expansion.text, context.memory.pointer_width())
+            .map_err(|e| lua_error(expansion.diagnostic(e)))?;
+        let visible = ce_aa::assembly_lines(&filtered);
         let mut output = String::new();
-        for (index, line) in expansion.text.lines().enumerate() {
+        for (index, raw) in filtered.lines().enumerate() {
+            let Some(line) = visible[index].as_deref() else {
+                output.push_str(raw);
+                output.push('\n');
+                continue;
+            };
             match ce_aa::inline_lua(line, index + 1)
                 .map_err(|e| lua_error(expansion.diagnostic(e)))?
             {

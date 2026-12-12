@@ -16,7 +16,8 @@ mod structure;
 mod syntax;
 pub use engine::*;
 pub use source::{
-    SourceDocument, SourceLocation, SourceOrigin, filter_architecture, language_markers,
+    SourceDocument, SourceLocation, SourceOrigin, assembly_lines, filter_architecture,
+    language_markers,
 };
 pub use syntax::section;
 #[cfg(test)]

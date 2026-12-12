@@ -1,0 +1,2 @@
+loadbinary(compat_data+Packet.Payload,../assets/disabled.bin)
+unregistersymbol(compat_data)

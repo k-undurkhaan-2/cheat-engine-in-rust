@@ -1,9 +1,11 @@
-# Phase 7: Auto Assembler compatibility (0.7.0)
+# Phase 7: Auto Assembler compatibility (0.7.1)
 
 Phase 7 starts at `ba6ba033c536a6df34a424ba0a3b41ebfe153ad7` (0.6.2) and adds
 `globalalloc`, `reassemble`, `align`, and static `include`. The CLI, Lua
 `autoAssemble` / `autoAssembleCheck`, and CT activation use the same coordinator
-and engine. CER ABI V1–V3, CallSpec V1, and the CT file format are unchanged.
+and engine. Version 0.7.1 extends that baseline with architecture blocks,
+structures, inline Lua, binary assets and tracked native x64 execution. CER ABI
+V1–V3, CallSpec V1, and the CT file format are unchanged.
 
 ## Shared allocations
 
@@ -144,7 +146,7 @@ CT-relative includes need no such setting.
 Local checks use mock memory and encoded bytes only: format, Clippy, workspace
 unit tests and builds. Native generated code executes exclusively on owned x86
 and x64 fixtures in GitHub-hosted Windows acceptance. The independent
-`phase7_e2e` suite has **5 tests per Lua backend**, spanning relocation, shared
+historical 0.7.0 `phase7_e2e` suite had **5 tests per Lua backend**, spanning relocation, shared
 data, alignment, Lua/CT snapshots, CLI file origins, command EOF, CT/target
 replacement and target exit. `scripts/verify-phase7.ps1` records source SHA, CI
 run/attempt, backend, architectures, expected/actual counts and verdict.

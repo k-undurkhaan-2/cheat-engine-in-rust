@@ -1,0 +1,5 @@
+struct Packet
+Length: dd ?
+Payload: db ????
+Architecture: db ?
+ends

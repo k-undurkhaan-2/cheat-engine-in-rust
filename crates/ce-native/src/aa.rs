@@ -18,7 +18,7 @@ pub struct NativeAaExecutor {
 #[derive(Default)]
 struct State {
     operations: BTreeMap<u64, Operation>,
-    libraries: BTreeMap<String, LibraryInfo>,
+    libraries: BTreeMap<(u32, u64, String), LibraryInfo>,
 }
 struct Operation {
     target: ProcessIdentity,
@@ -33,6 +33,9 @@ fn path_key(path: &Path) -> String {
         .unwrap_or_else(|_| path.to_owned())
         .to_string_lossy()
         .to_ascii_lowercase()
+}
+fn library_key(target: ProcessIdentity, path: &Path) -> (u32, u64, String) {
+    (target.pid, target.created, path_key(path))
 }
 fn loaded(remote: &Remote, path: &Path) -> Result<Option<Module>> {
     let key = path_key(path);
@@ -125,7 +128,7 @@ impl AaExecutor for NativeAaExecutor {
                     if let Some(library) = library {
                         state
                             .libraries
-                            .insert(path_key(&library.path), library.clone());
+                            .insert(library_key(library.target, &library.path), library.clone());
                     }
                 }
                 Ok(progress)
@@ -193,7 +196,9 @@ impl AaExecutor for NativeAaExecutor {
         };
         operation.completed = Some(progress.clone());
         if let Some(library) = library {
-            state.libraries.insert(path_key(&library.path), library);
+            state
+                .libraries
+                .insert(library_key(target, &library.path), library);
         }
         Ok(progress)
     }
@@ -211,7 +216,7 @@ impl AaExecutor for NativeAaExecutor {
         for module in operation.remote.modules()? {
             if state
                 .libraries
-                .get(&path_key(&module.path))
+                .get(&library_key(target, &module.path))
                 .is_none_or(|library| library.target != target)
             {
                 continue;

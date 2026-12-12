@@ -39,13 +39,21 @@ try {
     }
     $dllOutput = Join-Path $Output 'examples\dll\bin'
     New-Item -ItemType Directory -Path $dllOutput -Force | Out-Null
-    foreach ($name in @('ordinary','cer-v1','cer-v2','cer-v3','regions','dependency','dependent')) {
+    foreach ($name in @('ordinary','cer-v1','cer-v2','cer-v3','regions','dependency','dependent','aa_fixture')) {
         Copy-Item -LiteralPath "target/phase4/dlls/$name.dll" -Destination $dllOutput -Force
     }
     if (-not $SkipRuntimeVerification) { foreach ($version in @('5.3', '5.4')) {
         $actual = & (Join-Path $Output 'cer.exe') --lua-version $version --json runtime | ConvertFrom-Json
         if ($LASTEXITCODE -ne 0 -or $actual.lua_version -ne $version) { throw "Backend verification failed: $version" }
     } }
+    $workspaceText = Get-Content -LiteralPath 'Cargo.toml' -Raw
+    $versionMatch = [regex]::Match($workspaceText, '(?s)\[workspace\.package\].*?version\s*=\s*"([^"]+)"')
+    if (-not $versionMatch.Success) { throw 'Workspace version was not found' }
+    [ordered]@{
+        version=$versionMatch.Groups[1].Value; source_revision=(& git rev-parse HEAD)
+        backends=@('lua53','lua54'); controller_architecture='x64'
+        run_id=$env:GITHUB_RUN_ID; run_attempt=$env:GITHUB_RUN_ATTEMPT
+    } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Output 'manifest.json') -Encoding utf8
     Write-Host "Package: $Output"
 } finally {
     Pop-Location

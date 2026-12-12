@@ -60,7 +60,7 @@ for reassembly; ordinary text assembly retains the native backend.
 
 ## CE references and deliberate differences
 
-The four constructs were checked against CE official documentation and
+The original four Phase 7 constructs were checked against CE official documentation and
 `autoassembler.pas`, `Assemblerunit.pas`, and `symbolhandler.pas` at CE revision
 [`ec45d5f47f92a239ba0bf51ec5d04a7509c3fd37`](https://github.com/cheat-engine/cheat-engine/tree/ec45d5f47f92a239ba0bf51ec5d04a7509c3fd37/Cheat%20Engine).
 
@@ -73,3 +73,15 @@ The four constructs were checked against CE official documentation and
 
 CE semantics references: [number/allocation example](https://wiki.cheatengine.org/index.php?title=Tutorials:Auto_Assembler:Example_1),
 [mixed Lua/ASM rules](https://wiki.cheatengine.org/index.php?title=Cheat_Engine:Auto_Assembler).
+
+The 0.7.1 additions use the same pinned
+[autoassembler.pas implementation](https://github.com/cheat-engine/cheat-engine/blob/ec45d5f47f92a239ba0bf51ec5d04a7509c3fd37/Cheat%20Engine/autoassembler.pas)
+as their syntax and ordering reference. CER deliberately applies these bounds:
+
+| Area | CER policy |
+| --- | --- |
+| Architecture and structures | Architecture blocks are paired, validated and nest at most 32 levels. Structures support the documented placeholder/reserve subset and reject ambiguous or conflicting names. |
+| Binary dependencies | Both sections are snapshotted before Lua. Generated dependencies and implicit search directories are rejected; writes participate in conflict detection and conditional recovery. |
+| Lua and library preprocessing | Lua blocks expand before inline calls and DLL loads. Checks run both with `syntaxcheck` restored, while planned writes and target worker starts remain suppressed. |
+| Native execution | Only native x64 targets are supported. Loaded modules persist for the target lifetime; records and export caches are bound to PID plus creation identity, even with a shared executor. |
+| Thread barriers and cleanup | Layout is fixed before execution. Wait interruption retains resources; DISABLE starts once, sends every activation its stop logic before collective waiting, and never forcibly terminates workers. Completed explicit stop writes persist; failed partial writes retain recovery bytes until threads have ended. |

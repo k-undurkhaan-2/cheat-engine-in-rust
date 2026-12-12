@@ -723,6 +723,28 @@ fn lua_and_ct_wait_barriers_share_check_and_recovery_semantics() {
 }
 
 #[test]
+fn generated_assembly_comments_and_inactive_blocks_cannot_start_inline_side_effects() {
+    let (mut r, backend) = worker_runtime(false);
+    let source = r#"{$lua}
+return [=[
+{
+luacall(error('commented inline code'))
+loadlibrary(missing-commented-library)
+}
+[32-BIT]
+luacall(error('inactive generated inline code'))
+loadlibrary(missing-inactive-library)
+[/32-BIT]
+{leading comment} luacall(generated_inline_ok=true)
+]=]
+{$asm}"#;
+    r.aa_check(source).unwrap();
+    assert!(r.lua.globals().get::<bool>("generated_inline_ok").unwrap());
+    assert!(backend.requests.lock().unwrap().is_empty());
+    assert!(r.aa_executions().unwrap().is_empty());
+}
+
+#[test]
 fn changed_target_identity_refuses_stop_lua_before_any_side_effects() {
     let (mut r, backend) = worker_runtime(false);
     let handle = r.aa_enable(&worker_script("a")).unwrap();

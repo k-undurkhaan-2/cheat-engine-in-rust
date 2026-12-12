@@ -275,6 +275,11 @@ impl Engine {
             self.restore(&mut record)
         })();
         if let Err(error) = result {
+            if !self.memory.is_alive() {
+                self.forget_exited(&mut record)?;
+                self.retired.insert(handle.id);
+                return Ok(());
+            }
             record.info.error = Some(error.to_string());
             self.active.insert(handle.id, record);
             return Err(error);

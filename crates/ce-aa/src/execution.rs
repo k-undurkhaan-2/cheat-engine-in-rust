@@ -173,7 +173,7 @@ static NEXT_EXECUTION: AtomicU64 = AtomicU64::new(1);
 pub(crate) struct ExecutionLog {
     pub backend: Arc<dyn AaExecutor>,
     records: BTreeMap<u64, ExecutionInfo>,
-    libraries: BTreeMap<PathBuf, LibraryInfo>,
+    libraries: BTreeMap<(u32, u64, u64), LibraryInfo>,
 }
 impl ExecutionLog {
     pub fn new(backend: Arc<dyn AaExecutor>) -> Self {
@@ -229,7 +229,10 @@ impl ExecutionLog {
                     record.error = None;
                 }
                 if let Some(library) = library {
-                    self.libraries.insert(library.path.clone(), library.clone());
+                    self.libraries.insert(
+                        (library.target.pid, library.target.created, library.base),
+                        library.clone(),
+                    );
                     record.library = Some(library);
                 }
             }

@@ -13,6 +13,7 @@ struct Barriers {
     symbols: Symbols,
     requests: Mutex<Vec<ExecutionInfo>>,
     pending: AtomicBool,
+    exit_on_poll: AtomicBool,
     cancel: Option<Cancellation>,
 }
 impl AaExecutor for Barriers {
@@ -44,6 +45,10 @@ impl AaExecutor for Barriers {
     }
     fn poll(&self, id: u64, _: ProcessIdentity) -> ce_core::Result<ExecutionProgress> {
         assert!(self.symbols.try_write().is_ok());
+        if self.exit_on_poll.load(Ordering::Relaxed) {
+            self.memory.alive.store(false, Ordering::Relaxed);
+            return Err(ce_core::Error::ProcessExited);
+        }
         if self.pending.load(Ordering::Relaxed) {
             return Ok(ExecutionProgress::Running);
         }
@@ -68,6 +73,7 @@ fn engine(pending: bool, cancel: Option<Cancellation>) -> (Engine, Arc<Barriers>
         symbols: symbols.clone(),
         requests: Mutex::default(),
         pending: AtomicBool::new(pending),
+        exit_on_poll: AtomicBool::new(false),
         cancel,
     });
     (
@@ -262,4 +268,30 @@ fn disable_barriers_do_not_block_the_stop_phase_or_replay_uncommitted_stages() {
     assert_eq!(backend.requests.lock().unwrap().len(), 1);
     assert_eq!(backend.memory.bytes(0x10000, 2), [0x90, 0x90]);
     assert!(backend.memory.state.lock().unwrap().allocations.is_empty());
+}
+
+#[test]
+fn target_exit_during_a_disable_barrier_retires_without_restoration() {
+    let (mut engine, backend) = engine(true, None);
+    let source = "alloc(worker,64)\nregistersymbol(worker)\nworker:\nret\n10000:\ndb 11";
+    let handle = engine
+        .enable(source, source, &Cancellation::default())
+        .unwrap();
+    engine.begin_disable(handle).unwrap();
+    engine
+        .stop_prepared(
+            handle,
+            Some(&PreparedScript::plain("createthreadandwait(worker)")),
+            &Cancellation::default(),
+        )
+        .unwrap();
+    let events = backend.memory.state.lock().unwrap().events.clone();
+    backend.exit_on_poll.store(true, Ordering::Relaxed);
+    engine
+        .finish_disable(handle, &Cancellation::default(), Duration::from_secs(1))
+        .unwrap();
+    assert!(engine.list().is_empty());
+    assert!(engine.aa_executions().unwrap().is_empty());
+    assert!(backend.symbols.read().unwrap().is_empty());
+    assert_eq!(backend.memory.state.lock().unwrap().events, events);
 }
