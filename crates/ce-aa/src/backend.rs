@@ -6,6 +6,8 @@ struct Symbol {
     name: *const u8,
     length: usize,
     address: u64,
+    error: *const u8,
+    error_length: usize,
 }
 #[repr(C)]
 struct Assembly {
@@ -56,16 +58,41 @@ pub fn assemble_with_map(
     text: &str,
     symbols: &BTreeMap<String, u64>,
 ) -> Result<AssemblyOutput, Diagnostic> {
+    assemble_with_symbol_errors(bits, base, text, symbols, &BTreeMap::new())
+}
+
+/// Reject unavailable names only when AsmTK resolves an actual symbol operand.
+pub(crate) fn assemble_with_symbol_errors(
+    bits: u32,
+    base: u64,
+    text: &str,
+    symbols: &BTreeMap<String, u64>,
+    symbol_errors: &BTreeMap<String, String>,
+) -> Result<AssemblyOutput, Diagnostic> {
     if !matches!(bits, 32 | 64) || text.len() > 1024 * 1024 || text.contains('\0') {
         return Err(Diagnostic::new(1, "invalid architecture or assembly input"));
     }
-    let symbols: Vec<_> = symbols
+    let native_symbols: Vec<_> = symbols
         .iter()
         .map(|(name, address)| Symbol {
             name: name.as_ptr(),
             length: name.len(),
             address: *address,
+            error: std::ptr::null(),
+            error_length: 0,
         })
+        .chain(
+            symbol_errors
+                .iter()
+                .filter(|(name, _)| !symbols.contains_key(*name))
+                .map(|(name, error)| Symbol {
+                    name: name.as_ptr(),
+                    length: name.len(),
+                    address: 0,
+                    error: error.as_ptr(),
+                    error_length: error.len(),
+                }),
+        )
         .collect();
     let mut bytes = vec![0; 1024 * 1024];
     let mut positions = vec![SourcePosition::default(); text.len() + 1];
@@ -86,8 +113,8 @@ pub fn assemble_with_map(
             base,
             text.as_ptr(),
             text.len(),
-            symbols.as_ptr(),
-            symbols.len(),
+            native_symbols.as_ptr(),
+            native_symbols.len(),
             &mut out,
         )
     };

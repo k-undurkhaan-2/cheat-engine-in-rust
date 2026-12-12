@@ -69,7 +69,7 @@ impl AaExecutor for Libraries {
         if self.requests.lock().unwrap().is_empty() {
             return Ok(Vec::new());
         }
-        Ok(vec![
+        let mut exports = vec![
             ExportSymbol {
                 module: "first.dll".into(),
                 name: "Unique".into(),
@@ -85,7 +85,17 @@ impl AaExecutor for Libraries {
                 name: "Shared".into(),
                 address: 0x1_9000_0200,
             },
-        ])
+        ];
+        for name in ["add", "lock", "rep", "movsb", "eax", "dword", "ptr"] {
+            for (module, address) in [("first.dll", 0x1_8000_0300), ("second.dll", 0x1_9000_0300)] {
+                exports.push(ExportSymbol {
+                    module: module.into(),
+                    name: name.into(),
+                    address,
+                });
+            }
+        }
+        Ok(exports)
     }
     fn forget_exited(&self, _: ProcessIdentity) {
         self.forgotten.fetch_add(1, Ordering::Relaxed);
@@ -99,6 +109,120 @@ fn source() -> ExecutionSource {
             line: 7,
         },
     }
+}
+
+fn loaded_engine(symbols: ce_core::Symbols) -> (Arc<tests::Memory>, Engine) {
+    let memory = tests::Memory::new(8);
+    let mut engine = Engine::with_executor(memory.clone(), symbols, Arc::new(Libraries::default()));
+    engine
+        .load_library(
+            PathBuf::from("fixture.dll"),
+            source(),
+            None,
+            &Cancellation::default(),
+        )
+        .unwrap();
+    (memory, engine)
+}
+
+#[test]
+fn ambiguous_exports_preserve_literal_bytes_and_instruction_syntax() {
+    let (memory, mut engine) = loaded_engine(Arc::default());
+    let script = r#"10000:
+db "Shared", 'Shared', 00
+dd add
+dq first.dll.Shared, "second.dll".Shared
+mov rax,'Shared'
+add eax,1
+lock add dword ptr [rax],1
+rep movsb"#;
+    engine.check(script, &Cancellation::default()).unwrap();
+    assert_eq!(memory.state.lock().unwrap().writes, 0);
+    let handle = engine
+        .enable(script, script, &Cancellation::default())
+        .unwrap();
+    let mut expected = b"SharedShared\0".to_vec();
+    expected.extend_from_slice(&0xadd_u32.to_le_bytes());
+    expected.extend_from_slice(&0x1_8000_0200_u64.to_le_bytes());
+    expected.extend_from_slice(&0x1_9000_0200_u64.to_le_bytes());
+    expected.extend_from_slice(&[
+        0x48, 0xb8, b'S', b'h', b'a', b'r', b'e', b'd', 0, 0, 0x83, 0xc0, 1, 0xf0, 0x83, 0, 1,
+        0xf3, 0xa4,
+    ]);
+    assert_eq!(memory.bytes(0x10000, expected.len()), expected);
+    engine
+        .disable(handle, None, &Cancellation::default())
+        .unwrap();
+    assert_eq!(
+        memory.bytes(0x10000, expected.len()),
+        vec![0x90; expected.len()]
+    );
+    assert!(
+        engine
+            .check("10000:\ndd \"Shared\"", &Cancellation::default())
+            .unwrap_err()
+            .message
+            .contains("string data is supported by db only")
+    );
+}
+
+#[test]
+fn ambiguous_export_references_still_report_the_source_line() {
+    let (memory, mut engine) = loaded_engine(Arc::default());
+    for (script, line) in [
+        ("10000:\ndq Shared", 2),
+        ("10000:\ndb \"literal\", Shared", 2),
+        ("10000:\nmov rax,Shared", 2),
+        ("10000:\nmov rax,[Shared+rax]", 2),
+        ("10000:\ncall Shared", 2),
+        ("10000:\nmov rax,\"Shared\"", 2),
+        ("Shared:", 1),
+        ("10000:\nreadmem(Shared,1)", 2),
+        ("10000:\nfullaccess(Shared,1)", 2),
+        ("alloc(buffer,Shared)", 1),
+        ("10000:\nregistersymbol(Shared)", 2),
+        ("createthread(Shared)", 1),
+    ] {
+        let error = engine.check(script, &Cancellation::default()).unwrap_err();
+        assert_eq!(error.line, line, "{script}: {error}");
+        assert!(
+            error.message.contains("ambiguous module export: shared"),
+            "{script}: {error}"
+        );
+    }
+    let state = memory.state.lock().unwrap();
+    assert_eq!(state.writes, 0);
+    assert!(state.allocations.is_empty());
+}
+
+#[test]
+fn explicit_symbols_take_precedence_over_ambiguous_exports() {
+    let registered = Arc::new(RwLock::new(BTreeMap::from([("shared".into(), 0x55)])));
+    let (memory, mut engine) = loaded_engine(registered.clone());
+    let script = "10000:\ndq Shared\nmov eax,Shared";
+    let handle = engine
+        .enable(script, script, &Cancellation::default())
+        .unwrap();
+    assert_eq!(
+        memory.bytes(0x10000, 13),
+        [0x55, 0, 0, 0, 0, 0, 0, 0, 0xb8, 0x55, 0, 0, 0]
+    );
+    engine
+        .disable(handle, None, &Cancellation::default())
+        .unwrap();
+    assert_eq!(registered.read().unwrap()["shared"], 0x55);
+
+    let (memory, mut engine) = loaded_engine(Arc::default());
+    let script = "alloc(Shared,8)\nShared:\ndb 11\nregistersymbol(Shared)";
+    let handle = engine
+        .enable(script, script, &Cancellation::default())
+        .unwrap();
+    let address = engine.list()[0].allocations[0].address;
+    assert_eq!(memory.bytes(address, 1), [0x11]);
+    engine
+        .disable(handle, None, &Cancellation::default())
+        .unwrap();
+    assert!(memory.state.lock().unwrap().allocations.is_empty());
 }
 #[test]
 fn libraries_reuse_full_bases_keep_failures_and_do_not_publish_exports() {

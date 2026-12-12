@@ -283,4 +283,34 @@ mod tests {
         assert!(error.message.contains("conflicts with existing symbol"));
         assert_eq!(symbols.read().unwrap()["field"], 99);
     }
+
+    #[test]
+    fn ambiguous_fields_are_checked_only_when_referenced() {
+        for width in [4, 8] {
+            let memory = crate::tests::Memory::new(width);
+            let mut engine = crate::tests::engine(&memory);
+            let definitions = "struct One\nShared: db ?\nadd: db ?\nends\nstruct Two\nShared: db ?\nadd: db ?\nends\n";
+            let script = format!("{definitions}10000:\ndb \"Shared\"\nadd eax,1");
+            let handle = engine
+                .enable(&script, &script, &ce_core::Cancellation::default())
+                .unwrap();
+            assert_eq!(
+                memory.bytes(0x10000, 9),
+                [b'S', b'h', b'a', b'r', b'e', b'd', 0x83, 0xc0, 1]
+            );
+            engine
+                .disable(handle, None, &ce_core::Cancellation::default())
+                .unwrap();
+            for reference in ["dd Shared", "mov eax,Shared"] {
+                let error = engine
+                    .check(
+                        &format!("{definitions}10000:\n{reference}"),
+                        &ce_core::Cancellation::default(),
+                    )
+                    .unwrap_err();
+                assert_eq!(error.line, 10);
+                assert!(error.message.contains("ambiguous structure field: shared"));
+            }
+        }
+    }
 }

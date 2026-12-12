@@ -1,4 +1,4 @@
-use crate::{Diagnostic, assemble, syntax::*};
+use crate::{Diagnostic, syntax::*};
 use ce_core::*;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -119,6 +119,7 @@ fn eval(
     text: &str,
     memory: &dyn MemoryAccess,
     symbols: &BTreeMap<String, u64>,
+    symbol_errors: &BTreeMap<String, String>,
     line: usize,
 ) -> AaResult<u64> {
     if let Some(value) = symbols.get(&text.trim().trim_matches('"').to_ascii_lowercase()) {
@@ -131,11 +132,18 @@ fn eval(
     let text = tokens(&text)
         .into_iter()
         .map(|token| {
-            symbols
-                .get(&token.replace('"', "").to_ascii_lowercase())
-                .map_or_else(|| token.to_owned(), |value| format!("0x{value:X}"))
+            let key = token.replace('"', "").to_ascii_lowercase();
+            if let Some(value) = symbols.get(&key) {
+                Ok(format!("0x{value:X}"))
+            } else if number(token, false, line).is_err()
+                && let Some(error) = symbol_errors.get(&key)
+            {
+                Err(diag(line, error))
+            } else {
+                Ok(token.to_owned())
+            }
         })
-        .collect::<String>()
+        .collect::<AaResult<String>>()?
         .replace('$', "0x");
     let shared = Arc::new(RwLock::new(symbols.clone()));
     AddressExpr::new(text)
@@ -143,7 +151,12 @@ fn eval(
         .map_err(|e| diag(line, e))
 }
 
-fn assembly_text(text: &str, symbols: &BTreeMap<String, u64>, line: usize) -> AaResult<String> {
+fn assembly_text(
+    text: &str,
+    symbols: &BTreeMap<String, u64>,
+    symbol_errors: &BTreeMap<String, String>,
+    line: usize,
+) -> AaResult<String> {
     let text = cast_numbers(text, line)?;
     let mut out = String::new();
     let mut instruction = true;
@@ -176,6 +189,11 @@ fn assembly_text(text: &str, symbols: &BTreeMap<String, u64>, line: usize) -> Aa
             out.push_str(&format!("0x{:X}", u64::from_le_bytes(packed)));
         } else if let Ok(value) = number(&lower, false, line) {
             out.push_str(&format!("0x{value:X}"));
+        } else if lower.starts_with('"')
+            && let Some(error) = symbol_errors.get(&lower.replace('"', ""))
+        {
+            // Double quotes denote symbol/module names in instruction operands.
+            return Err(diag(line, error));
         } else {
             out.push_str(&lower);
         }
@@ -194,6 +212,7 @@ fn data_bytes(
     text: &str,
     memory: &dyn MemoryAccess,
     symbols: &BTreeMap<String, u64>,
+    symbol_errors: &BTreeMap<String, String>,
     line: usize,
 ) -> AaResult<Vec<u8>> {
     let text = cast_numbers(text, line)?;
@@ -224,7 +243,7 @@ fn data_bytes(
             }
             out.extend_from_slice(&value.as_bytes()[1..value.len() - 1]);
         } else {
-            let value = eval(&value, memory, symbols, line)?;
+            let value = eval(&value, memory, symbols, symbol_errors, line)?;
             // CE data directives keep the low bits, including signed literals.
             out.extend_from_slice(&value.to_le_bytes()[..width]);
         }
@@ -249,6 +268,24 @@ pub(crate) fn prepare(
     } = resources;
     let filtered = crate::filter_architecture(&source.text, memory.pointer_width())?;
     let parsed = parse(&filtered)?;
+    let mut symbol_errors: BTreeMap<_, _> = parsed
+        .ambiguous
+        .iter()
+        .map(|name| {
+            (
+                name.clone(),
+                format!("ambiguous structure field: {name}; use Name.Field"),
+            )
+        })
+        .collect();
+    for name in &exports.ambiguous {
+        if !external.contains_key(name) && !seed.contains_key(name) {
+            symbol_errors.insert(
+                name.clone(),
+                format!("ambiguous module export: {name}; use module.dll.Export"),
+            );
+        }
+    }
     for line in &parsed.lines {
         if matches!(&line.kind, Kind::Directive(name, _) if matches!(name.as_str(), "createthread" | "createthreadandwait"))
             && memory.pointer_width() != 8
@@ -298,31 +335,6 @@ pub(crate) fn prepare(
             Kind::Instruction(s) => Kind::Instruction(expand(s, &parsed.defines, line.number)?),
             Kind::Data(w, s) => Kind::Data(*w, expand(s, &parsed.defines, line.number)?),
         };
-        let expressions: Vec<&str> = match &kind {
-            Kind::Directive(name, args) if name == "loadbinary" => vec![&args[0]],
-            Kind::Directive(_, args) => args.iter().map(String::as_str).collect(),
-            Kind::Origin(s) | Kind::Instruction(s) | Kind::Data(_, s) => vec![s],
-        };
-        for expression in expressions {
-            for token in tokens(expression) {
-                let key = token.replace('"', "").to_ascii_lowercase();
-                if exports.ambiguous.contains(&key)
-                    && !external.contains_key(&key)
-                    && !seed.contains_key(&key)
-                {
-                    return Err(diag(
-                        line.number,
-                        format!("ambiguous module export: {token}; use module.dll.Export"),
-                    ));
-                }
-                if parsed.ambiguous.contains(&token.to_ascii_lowercase()) {
-                    return Err(diag(
-                        line.number,
-                        format!("ambiguous structure field: {token}; use Name.Field"),
-                    ));
-                }
-            }
-        }
         lines.push(Line {
             number: line.number,
             kind,
@@ -335,7 +347,7 @@ pub(crate) fn prepare(
             .iter()
             .map(|(name, &(value, _))| (name.clone(), value)),
     );
-    let mut publish_names = BTreeSet::new();
+    let mut publish_names = BTreeMap::new();
     // Resolve AOBs and assertions before any allocation or write.
     for line in &lines {
         cancel.check().map_err(|e| diag(line.number, e))?;
@@ -356,8 +368,8 @@ pub(crate) fn prepare(
                 options.module = Some(args[1].trim_matches('"').to_owned());
             }
             if name == "aobscanregion" {
-                options.start = eval(&args[1], &**memory, &symbols, n)?;
-                options.end = eval(&args[2], &**memory, &symbols, n)?;
+                options.start = eval(&args[1], &**memory, &symbols, &symbol_errors, n)?;
+                options.end = eval(&args[2], &**memory, &symbols, &symbol_errors, n)?;
             }
             let mut scan = ScanSession::new(memory.clone(), ValueType::Bytes, options);
             let stats = scan
@@ -377,7 +389,7 @@ pub(crate) fn prepare(
             symbols.insert(key.clone(), address);
             owned.insert(key, address);
         } else if name == "assert" {
-            let address = eval(&args[0], &**memory, &symbols, n)?;
+            let address = eval(&args[0], &**memory, &symbols, &symbol_errors, n)?;
             let pattern = BytePattern::parse(&args[1]).map_err(|e| diag(n, e))?;
             let mut bytes = vec![0; pattern.bytes.len()];
             read_exact(&**memory, address, &mut bytes).map_err(|e| diag(n, e))?;
@@ -397,7 +409,7 @@ pub(crate) fn prepare(
                 let key = identifier(&args[0], n)?;
                 let size = bounded(
                     number(&args[1], true, n)
-                        .or_else(|_| eval(&args[1], &**memory, &symbols, n))?,
+                        .or_else(|_| eval(&args[1], &**memory, &symbols, &symbol_errors, n))?,
                     n,
                 )?;
                 if global
@@ -441,7 +453,7 @@ pub(crate) fn prepare(
                 }
                 let near = args
                     .get(2)
-                    .map(|s| eval(s, &**memory, &symbols, n))
+                    .map(|s| eval(s, &**memory, &symbols, &symbol_errors, n))
                     .transpose()?;
                 let address = memory
                     .allocate(size, near, PageProtection::EXECUTE_READ_WRITE)
@@ -483,7 +495,7 @@ pub(crate) fn prepare(
             }
             "registersymbol" => {
                 let key = identifier(&args[0], n)?;
-                if !publish_names.insert(key.clone())
+                if publish_names.insert(key.clone(), n).is_some()
                     && !globals.contains_key(&key)
                     && !created.iter().any(|a| a.name == key)
                 {
@@ -518,9 +530,9 @@ pub(crate) fn prepare(
         if let Kind::Directive(name, args) = &line.kind
             && name == "readmem"
         {
-            let address = eval(&args[0], &**memory, &symbols, line.number)?;
+            let address = eval(&args[0], &**memory, &symbols, &symbol_errors, line.number)?;
             let size = bounded(
-                eval(&args[1], &**memory, &symbols, line.number)?,
+                eval(&args[1], &**memory, &symbols, &symbol_errors, line.number)?,
                 line.number,
             )?;
             let mut bytes = vec![0; size];
@@ -530,7 +542,7 @@ pub(crate) fn prepare(
         if let Kind::Directive(name, args) = &line.kind
             && name == "reassemble"
         {
-            let address = eval(&args[0], &**memory, &symbols, line.number)?;
+            let address = eval(&args[0], &**memory, &symbols, &symbol_errors, line.number)?;
             if within(created.iter(), address)
                 || (!disabling && within(allocations.iter(), address))
             {
@@ -573,7 +585,7 @@ pub(crate) fn prepare(
                         cursor.ok_or_else(|| diag(n, "label appears before an origin"))?,
                     );
                 } else {
-                    let origin = eval(text, &**memory, &next_symbols, n)?;
+                    let origin = eval(text, &**memory, &next_symbols, &symbol_errors, n)?;
                     allocation_end = allocations
                         .iter()
                         .chain(globals.values())
@@ -596,16 +608,20 @@ pub(crate) fn prepare(
                 lookup.entry(label.clone()).or_insert(address);
             }
             let bytes = match &line.kind {
-                Kind::Data(w, s) => data_bytes(*w, s, &**memory, &lookup, n)?,
-                Kind::Instruction(s) => assemble(
-                    (memory.pointer_width() * 8) as u32,
-                    address,
-                    &assembly_text(s, &lookup, n)?,
-                    &lookup,
-                )
-                .map_err(|e| Diagnostic { line: n, ..e })?,
+                Kind::Data(w, s) => data_bytes(*w, s, &**memory, &lookup, &symbol_errors, n)?,
+                Kind::Instruction(s) => {
+                    crate::backend::assemble_with_symbol_errors(
+                        (memory.pointer_width() * 8) as u32,
+                        address,
+                        &assembly_text(s, &lookup, &symbol_errors, n)?,
+                        &lookup,
+                        &symbol_errors,
+                    )
+                    .map_err(|e| Diagnostic { line: n, ..e })?
+                    .bytes
+                }
                 Kind::Directive(name, args) if name == "nops" => {
-                    vec![0x90; bounded(eval(&args[0], &**memory, &lookup, n)?, n)?]
+                    vec![0x90; bounded(eval(&args[0], &**memory, &lookup, &symbol_errors, n)?, n)?]
                 }
                 Kind::Directive(name, args) if name == "align" => {
                     let literal = args[0].trim().to_ascii_lowercase();
@@ -616,7 +632,7 @@ pub(crate) fn prepare(
                         .or_else(|| literal.strip_prefix("0x"))
                         .unwrap_or(&literal)
                         .trim();
-                    let boundary = eval(&args[0], &**memory, &lookup, n)?;
+                    let boundary = eval(&args[0], &**memory, &lookup, &symbol_errors, n)?;
                     if boundary == 0 || unsigned.starts_with('-') {
                         return Err(diag(n, "align boundary must be positive"));
                     }
@@ -626,7 +642,7 @@ pub(crate) fn prepare(
                     }
                     let fill = args
                         .get(1)
-                        .map(|s| eval(s, &**memory, &lookup, n))
+                        .map(|s| eval(s, &**memory, &lookup, &symbol_errors, n))
                         .transpose()?
                         .unwrap_or(0) as u8;
                     vec![fill; length as usize]
@@ -677,7 +693,7 @@ pub(crate) fn prepare(
             && name == "loadbinary"
         {
             let bytes = source.binaries.get(&line.number).ok_or_else(|| diag(line.number, "loadbinary requires a static dependency snapshot; Lua-generated loadbinary is unsupported"))?;
-            let address = eval(&args[0], &**memory, &symbols, line.number)?;
+            let address = eval(&args[0], &**memory, &symbols, &symbol_errors, line.number)?;
             if bytes.is_empty() {
                 continue;
             }
@@ -724,9 +740,9 @@ pub(crate) fn prepare(
             && name == "fullaccess"
         {
             protections.push(Protection {
-                address: eval(&args[0], &**memory, &symbols, line.number)?,
+                address: eval(&args[0], &**memory, &symbols, &symbol_errors, line.number)?,
                 size: bounded(
-                    eval(&args[1], &**memory, &symbols, line.number)?,
+                    eval(&args[1], &**memory, &symbols, &symbol_errors, line.number)?,
                     line.number,
                 )?,
                 line: line.number,
@@ -737,13 +753,19 @@ pub(crate) fn prepare(
         owned.insert(label.clone(), symbols[&label]);
     }
     let mut publish = BTreeMap::new();
-    for name in publish_names {
+    for (name, line) in publish_names {
         if globals.contains_key(&name) || created.iter().any(|a| a.name == name) {
             continue;
         }
-        let address = symbols
-            .get(&name)
-            .ok_or_else(|| diag(1, format!("unresolved registered symbol: {name}")))?;
+        let address = symbols.get(&name).ok_or_else(|| {
+            diag(
+                line,
+                symbol_errors
+                    .get(&name)
+                    .cloned()
+                    .unwrap_or_else(|| format!("unresolved registered symbol: {name}")),
+            )
+        })?;
         if external.contains_key(&name) && !seed.contains_key(&name) {
             return Err(diag(1, format!("symbol already registered: {name}")));
         }
@@ -785,7 +807,7 @@ pub(crate) fn prepare(
         if let Kind::Directive(name, args) = &line.kind
             && matches!(name.as_str(), "createthread" | "createthreadandwait")
         {
-            let address = eval(&args[0], &**memory, &symbols, line.number)?;
+            let address = eval(&args[0], &**memory, &symbols, &symbol_errors, line.number)?;
             if address == 0 {
                 return Err(diag(line.number, "thread entry must be nonzero"));
             }
