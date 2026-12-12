@@ -21,7 +21,10 @@ impl Engine {
             .start(ExecutionInfo {
                 id: 0,
                 target: record.info.target,
-                kind: ExecutionKind::CreateThread,
+                kind: match thread.mode {
+                    ThreadMode::Async => ExecutionKind::CreateThread,
+                    ThreadMode::Wait { .. } => ExecutionKind::CreateThreadAndWait,
+                },
                 state: ExecutionState::Pending,
                 activation: Some(record.info.handle),
                 location: source

@@ -309,3 +309,22 @@ Session cleanup first sends each activation its saved stop action, then waits
 collectively and reclaims resources. Cleanup failure preserves the original
 session. Target exit discards local handles and records without writing to a
 reused PID. Loaded DLLs remain owned by the target process throughout.
+
+### Ordered thread barriers
+
+`createthreadandwait(address[,timeout])` supports native x64 targets. Its timeout
+is decimal milliseconds; an omitted, zero, or negative timeout waits indefinitely.
+Checks validate the complete script without creating threads. Layout, read
+dependencies, conflicts, every patch's original bytes and all protection ranges
+are fixed before the first stage. Each wait point commits the preceding writes
+(binary assets first), flushes code, publishes symbols, starts its thread with a
+null argument, and waits without the shared symbol lock. Only completion permits
+the next stage. Asynchronous `createthread` calls start after the final stage.
+
+Timeout and cancellation end the wait, leaving execution records, journals and
+allocations available for `aa wait` and the saved DISABLE stop opportunity.
+Threads do not trigger a second assembly pass, and arbitrary thread effects are
+not rolled back. DISABLE's first stage runs before collective cleanup starts
+waiting; subsequent stop stages share the five-second cleanup budget. An
+interrupted DISABLE drops its uncommitted continuation. Retrying waits and
+reclaims resources without repeating Lua, loading a DLL, or starting a thread.

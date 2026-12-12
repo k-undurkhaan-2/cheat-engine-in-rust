@@ -18,14 +18,25 @@ pub(crate) struct Write {
     pub line: usize,
     pub binary: bool,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ThreadMode {
+    Async,
+    Wait { timeout_ms: Option<u64> },
+}
 pub(crate) struct ThreadCall {
     pub address: u64,
+    pub line: usize,
+    pub mode: ThreadMode,
+}
+pub(crate) struct Protection {
+    pub address: u64,
+    pub size: usize,
     pub line: usize,
 }
 pub(crate) struct Plan {
     pub threads: Vec<ThreadCall>,
     pub writes: Vec<Write>,
-    pub protections: Vec<(u64, usize)>,
+    pub protections: Vec<Protection>,
     pub locals: BTreeMap<String, u64>,
     pub publish: BTreeMap<String, u64>,
     pub reads: Vec<crate::relocate::ReadDependency>,
@@ -239,12 +250,12 @@ pub(crate) fn prepare(
     let filtered = crate::filter_architecture(&source.text, memory.pointer_width())?;
     let parsed = parse(&filtered)?;
     for line in &parsed.lines {
-        if matches!(&line.kind, Kind::Directive(name, _) if name == "createthread")
+        if matches!(&line.kind, Kind::Directive(name, _) if matches!(name.as_str(), "createthread" | "createthreadandwait"))
             && memory.pointer_width() != 8
         {
             return Err(diag(
                 line.number,
-                "createthread requires a native x64 target",
+                "thread execution requires a native x64 target",
             ));
         }
     }
@@ -712,13 +723,14 @@ pub(crate) fn prepare(
         if let Kind::Directive(name, args) = &line.kind
             && name == "fullaccess"
         {
-            protections.push((
-                eval(&args[0], &**memory, &symbols, line.number)?,
-                bounded(
+            protections.push(Protection {
+                address: eval(&args[0], &**memory, &symbols, line.number)?,
+                size: bounded(
                     eval(&args[1], &**memory, &symbols, line.number)?,
                     line.number,
                 )?,
-            ));
+                line: line.number,
+            });
         }
     }
     for label in parsed.labels {
@@ -771,16 +783,30 @@ pub(crate) fn prepare(
     let mut threads = Vec::new();
     for line in &lines {
         if let Kind::Directive(name, args) = &line.kind
-            && name == "createthread"
+            && matches!(name.as_str(), "createthread" | "createthreadandwait")
         {
             let address = eval(&args[0], &**memory, &symbols, line.number)?;
             if address == 0 {
                 return Err(diag(line.number, "thread entry must be nonzero"));
             }
             checked_range(&**memory, address, 1).map_err(|e| diag(line.number, e))?;
+            let mode = if name == "createthreadandwait" {
+                let timeout = args
+                    .get(1)
+                    .map(|s| s.trim().parse::<i64>())
+                    .transpose()
+                    .map_err(|_| diag(line.number, "thread timeout must be decimal milliseconds"))?
+                    .unwrap_or(0);
+                ThreadMode::Wait {
+                    timeout_ms: (timeout > 0).then_some(timeout as u64),
+                }
+            } else {
+                ThreadMode::Async
+            };
             threads.push(ThreadCall {
                 address,
                 line: line.number,
+                mode,
             });
         }
     }

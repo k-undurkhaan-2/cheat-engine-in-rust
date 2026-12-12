@@ -20,6 +20,8 @@ pub use source::{
 };
 pub use syntax::section;
 #[cfg(test)]
+mod barrier_tests;
+#[cfg(test)]
 mod binary_tests;
 #[cfg(test)]
 mod execution_tests;

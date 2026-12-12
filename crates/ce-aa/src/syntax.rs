@@ -195,7 +195,7 @@ pub(crate) fn parse(source: &str) -> AaResult<Parsed> {
             let expected = match name.as_str() {
                 "define" | "assert" | "aobscan" | "readmem" | "fullaccess" | "loadbinary" => 2..=2,
                 "alloc" | "globalalloc" => 2..=3,
-                "align" => 1..=2,
+                "align" | "createthreadandwait" => 1..=2,
                 "reassemble" | "createthread" => 1..=1,
                 "include" => {
                     return Err(Diagnostic::new(

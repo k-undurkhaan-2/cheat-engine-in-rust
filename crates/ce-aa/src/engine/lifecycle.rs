@@ -102,22 +102,18 @@ impl Engine {
             }
             // Automatic restoration conflicts must not prevent an independent stop flag write.
             let previous_pages = record.info.protections.len();
-            capture_pages(&*self.memory, &mut record, &plan.writes, &plan.protections)?;
+            self.capture_staged_pages(&mut record, &plan)?;
             self.adopt_stop_baselines(&mut record, previous_pages);
             record.global_publish = plan
                 .global_publish
-                .into_iter()
+                .iter()
+                .map(|(name, address)| (name.clone(), *address))
                 .filter(|(name, _)| self.globals.contains_key(name))
                 .collect();
-            record.global_remove = plan.global_remove;
-            let mut writes = plan.writes;
-            writes.sort_by_key(|w| (!w.binary, w.line));
-            for write in &writes {
-                cancel.check().map_err(|e| diag(write.line, e))?;
-                self.write_stop(&mut record, write)?;
-            }
-            for thread in &plan.threads {
-                self.start_thread(&mut record, thread, source, cancel)?;
+            record.global_remove = plan.global_remove.clone();
+            let mut stop = stages::StopPlan::new(plan, source.clone());
+            if self.advance_stop(&mut record, &mut stop, cancel)? {
+                record.stop_plan = Some(stop);
             }
             Ok(())
         })();
@@ -127,7 +123,7 @@ impl Engine {
         self.active.insert(handle.id, record);
         result
     }
-    fn write_stop(&mut self, record: &mut Activation, write: &Write) -> AaResult<()> {
+    pub(super) fn write_stop(&mut self, record: &mut Activation, write: &Write) -> AaResult<()> {
         let mut start = write.address;
         let limit = start + write.bytes.len() as u64;
         while start < limit {
@@ -260,6 +256,7 @@ impl Engine {
                 return Err(diag(1, "target creation identity changed"));
             }
             let started = Instant::now();
+            self.finish_stop_stages(&mut record, cancel, timeout)?;
             for id in self.active_executions(false)? {
                 let remaining = timeout.saturating_sub(started.elapsed());
                 if let Err(error) = self.executions.wait(id, Some(remaining), cancel) {

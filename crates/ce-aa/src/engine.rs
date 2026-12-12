@@ -2,6 +2,7 @@ use crate::execution::{ExecutionLog, ExportNamespace};
 use crate::{PreparedScript, planner::*, syntax::AaResult};
 mod execution;
 mod lifecycle;
+mod stages;
 mod threads;
 use ce_core::*;
 use serde::{Deserialize, Serialize};
@@ -74,6 +75,7 @@ struct Activation {
     stop_applied: bool,
     stop_opportunity: bool,
     threads_started: bool,
+    stop_plan: Option<stages::StopPlan>,
     cleanup_bytes: Vec<Vec<u8>>,
     new_globals: Vec<Allocation>,
     global_publish: BTreeMap<String, u64>,
@@ -357,6 +359,7 @@ impl Engine {
             stop_applied: false,
             stop_opportunity: false,
             threads_started: false,
+            stop_plan: None,
             cleanup_bytes: Vec::new(),
             new_globals: Vec::new(),
             global_publish: BTreeMap::new(),
@@ -419,81 +422,11 @@ impl Engine {
                 cancel,
             )?;
             self.overlap(&plan)?;
-            record.locals = plan.locals;
+            record.locals = plan.locals.clone();
             if check {
                 return Ok(());
             }
-            // Hold the symbol publication lock until writes and registration finish.
-            let mut published = self.symbols.write().map_err(|e| diag(1, e))?;
-            if *published != symbols {
-                return Err(diag(1, "symbols changed while preparing activation"));
-            }
-            for read in &plan.reads {
-                read.verify(&*self.memory)?;
-            }
-            for write in &plan.writes {
-                let mut before = vec![0; write.bytes.len()];
-                read_exact(&*self.memory, write.address, &mut before)
-                    .map_err(|e| diag(write.line, e))?;
-                record.info.patches.push(PatchInfo {
-                    address: write.address,
-                    expected: before.clone(),
-                    before,
-                    modified: false,
-                    flush_required: false,
-                });
-            }
-            capture_pages(&*self.memory, &mut record, &plan.writes, &plan.protections)?;
-            // New code blocks are complete and flushed before any existing entry point is patched.
-            let mut order: Vec<_> = (0..plan.writes.len()).collect();
-            order.sort_by_key(|&i| {
-                (
-                    !plan.writes[i].binary,
-                    !(in_allocation(&record, plan.writes[i].address)
-                        || within(globals.values(), plan.writes[i].address)),
-                )
-            });
-            for i in order {
-                cancel.check().map_err(|e| diag(plan.writes[i].line, e))?;
-                make_writable(
-                    &*self.memory,
-                    &mut record,
-                    plan.writes[i].address,
-                    plan.writes[i].bytes.len(),
-                )?;
-                write_patch(
-                    &*self.memory,
-                    &mut record.info.patches[i],
-                    &plan.writes[i].bytes,
-                )?;
-            }
-            for page in &mut record.info.protections {
-                if page.persistent {
-                    set_protection(&*self.memory, page, PageProtection::EXECUTE_READ_WRITE)?;
-                } else {
-                    set_protection(&*self.memory, page, page.before)?;
-                }
-            }
-            for name in plan.global_publish.keys().chain(plan.global_remove.iter()) {
-                record.global_rollback.insert(
-                    name.clone(),
-                    (
-                        published.get(name).copied(),
-                        plan.global_publish.get(name).copied(),
-                    ),
-                );
-            }
-            published.extend(plan.publish.clone());
-            published.extend(plan.global_publish);
-            for name in plan.global_remove {
-                published.remove(&name);
-            }
-            record.info.symbols = plan.publish;
-            drop(published);
-            // Native code starts only after all writes, instruction flushes and publication.
-            for thread in &plan.threads {
-                self.start_thread(&mut record, thread, expanded, cancel)?;
-            }
+            self.commit_enable(&mut record, &plan, expanded, &symbols, &globals, cancel)?;
             // Successful global writes belong to the session, not to this activation.
             record
                 .info
@@ -573,12 +506,13 @@ impl Engine {
                         || plan
                             .protections
                             .iter()
-                            .any(|&(a, n)| overlaps(a, n, page.address, 4096)))
+                            .any(|p| overlaps(p.address, p.size, page.address, 4096)))
                 {
                     return Err(diag(1, "page protection is owned by another activation"));
                 }
             }
-            for &(a, n) in &plan.protections {
+            for protection in &plan.protections {
+                let (a, n) = (protection.address, protection.size);
                 // fullaccess changes complete pages, including its partial final page.
                 let size = (n + (a & 4095) as usize).div_ceil(4096) * 4096;
                 if other
@@ -634,6 +568,7 @@ impl Engine {
         record.info.symbols.clear();
         record.global_publish.clear();
         record.global_remove.clear();
+        record.stop_plan = None;
         for (name, (_, expected)) in std::mem::take(&mut record.global_rollback) {
             if symbols.get(&name).copied() == expected {
                 symbols.remove(&name);
@@ -793,13 +728,13 @@ fn capture_pages(
     memory: &dyn MemoryAccess,
     record: &mut Activation,
     writes: &[Write],
-    full: &[(u64, usize)],
+    full: &[Protection],
 ) -> AaResult<()> {
     let mut pages = BTreeMap::new();
     for (address, size, persistent) in writes
         .iter()
         .map(|w| (w.address, w.bytes.len(), false))
-        .chain(full.iter().map(|&(a, n)| (a, n, true)))
+        .chain(full.iter().map(|p| (p.address, p.size, true)))
     {
         checked_range(memory, address, size).map_err(|e| diag(1, e))?;
         let end = address

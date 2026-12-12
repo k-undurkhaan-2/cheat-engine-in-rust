@@ -588,6 +588,12 @@ impl ce_aa::AaExecutor for WorkerExecutor {
         Ok(ce_aa::ExecutionProgress::Running)
     }
     fn poll(&self, _: u64, _: ProcessIdentity) -> Result<ce_aa::ExecutionProgress> {
+        if self.done.load(Ordering::Relaxed) {
+            return Ok(ce_aa::ExecutionProgress::Completed {
+                exit_code: Some(0),
+                library: None,
+            });
+        }
         let requests = self.requests.lock().unwrap();
         let flags: Vec<_> = requests
             .iter()
@@ -605,9 +611,7 @@ impl ce_aa::AaExecutor for WorkerExecutor {
             self.premature_wait.store(true, Ordering::Relaxed);
         }
         Ok(
-            if self.done.load(Ordering::Relaxed)
-                || ((!self.require_two || flags.len() == 2) && flags.iter().all(|b| *b))
-            {
+            if (!self.require_two || flags.len() == 2) && flags.iter().all(|b| *b) {
                 ce_aa::ExecutionProgress::Completed {
                     exit_code: Some(0),
                     library: None,
@@ -675,6 +679,46 @@ fn disable_lua_failure_is_recorded_before_execution_and_retry_never_replays_it()
     r.aa_disable(handle.id).unwrap();
     assert_eq!(r.lua.globals().get::<String>("stops").unwrap(), "a");
     assert_eq!(backend.requests.lock().unwrap().len(), 1);
+    assert!(backend.memory.allocations.lock().unwrap().is_empty());
+}
+
+#[test]
+fn lua_and_ct_wait_barriers_share_check_and_recovery_semantics() {
+    let (mut r, backend) = worker_runtime(false);
+    let source = worker_script("a").replace(
+        "createthread(entry_a)",
+        "createthreadandwait(entry_a,1)\n10000:\ndb 44",
+    );
+    r.aa_check(&source).unwrap();
+    assert!(backend.requests.lock().unwrap().is_empty());
+    table(&r, &source);
+    assert!(
+        r.execute(
+            "getAddressList().getMemoryRecordByID(1).Active=true",
+            "timed CT"
+        )
+        .is_err()
+    );
+    assert_eq!(backend.memory.bytes.lock().unwrap()[0], 0x90);
+    assert_eq!(r.aa_list().unwrap().len(), 1);
+    assert_eq!(
+        r.aa_executions().unwrap()[0].state,
+        ce_aa::ExecutionState::TimedOut
+    );
+    r.execute(
+        "getAddressList().getMemoryRecordByID(1).Active=false",
+        "stop timed CT",
+    )
+    .unwrap();
+    assert_eq!(backend.requests.lock().unwrap().len(), 1);
+    assert_eq!(r.lua.globals().get::<String>("stops").unwrap(), "a");
+    backend.done.store(true, Ordering::Relaxed);
+    r.lua
+        .globals()
+        .set("barrier_source", source.replace(",1)", ",0)"))
+        .unwrap();
+    r.execute("local ok,h=autoAssemble(barrier_source); assert(ok,h); assert(readByte(0x10000)==0x44); assert(cer.aaExecutions()[2].kind=='create_thread_and_wait'); assert(autoAssemble('',false,h))", "Lua barrier").unwrap();
+    assert_eq!(backend.requests.lock().unwrap().len(), 2);
     assert!(backend.memory.allocations.lock().unwrap().is_empty());
 }
 
