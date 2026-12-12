@@ -43,6 +43,73 @@ fn copy_tree(from: &Path, to: &Path) {
         }
     }
 }
+
+// Hosted runners can inherit SeDebugPrivilege, which bypasses process DACLs.
+// Restrict only this test thread, preserving the process token and other tests.
+struct RestrictedCaller;
+impl RestrictedCaller {
+    fn new() -> Self {
+        use windows_sys::Win32::{
+            Foundation::{CloseHandle, HANDLE},
+            Security::{
+                CreateRestrictedToken, DISABLE_MAX_PRIVILEGE, ImpersonateLoggedOnUser,
+                TOKEN_DUPLICATE, TOKEN_QUERY,
+            },
+            System::Threading::{GetCurrentProcess, OpenProcessToken},
+        };
+        struct Token(HANDLE);
+        impl Drop for Token {
+            fn drop(&mut self) {
+                if !self.0.is_null() {
+                    unsafe { CloseHandle(self.0) };
+                }
+            }
+        }
+        let mut original = Token(std::ptr::null_mut());
+        let mut restricted = Token(std::ptr::null_mut());
+        unsafe {
+            assert_ne!(
+                OpenProcessToken(
+                    GetCurrentProcess(),
+                    TOKEN_DUPLICATE | TOKEN_QUERY,
+                    &mut original.0
+                ),
+                0,
+                "{}",
+                std::io::Error::last_os_error()
+            );
+            assert_ne!(
+                CreateRestrictedToken(
+                    original.0,
+                    DISABLE_MAX_PRIVILEGE,
+                    0,
+                    std::ptr::null(),
+                    0,
+                    std::ptr::null(),
+                    0,
+                    std::ptr::null(),
+                    &mut restricted.0,
+                ),
+                0,
+                "{}",
+                std::io::Error::last_os_error()
+            );
+            assert_ne!(
+                ImpersonateLoggedOnUser(restricted.0),
+                0,
+                "{}",
+                std::io::Error::last_os_error()
+            );
+        }
+        Self
+    }
+}
+impl Drop for RestrictedCaller {
+    fn drop(&mut self) {
+        unsafe { windows_sys::Win32::Security::RevertToSelf() };
+    }
+}
+
 struct Cli {
     child: Child,
     rows: mpsc::Receiver<String>,
@@ -363,6 +430,8 @@ fn barriers_observe_prior_writes_and_recover_timeout_and_cancellation() {
         runtime.aa_disable(record.handle.id).unwrap();
         assert!(context.memory.read_into(address, &mut [0]).is_err());
     }
+    // Cleanup uses an override; the cancelled operation's token stays cancelled.
+    context.cancel.reset();
     runtime
         .execute("assert(stop_count==2)", "one stop per failed activation")
         .unwrap();
@@ -433,6 +502,7 @@ fn denied_native_thread_start_is_queryable_and_releases_unstarted_aa_resources()
     let mut line = String::new();
     fixture.output.read_line(&mut line).unwrap();
     assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["ok"], true);
+    let _restricted = RestrictedCaller::new();
     let source = format!(
         "alloc(private,64)\nregistersymbol(private)\ncreatethread({:X})",
         fixture.code
