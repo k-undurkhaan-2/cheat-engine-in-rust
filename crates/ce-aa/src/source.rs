@@ -68,6 +68,9 @@ pub struct SourceDocument {
     pub origin: SourceOrigin,
     pub text: String,
     lines: Vec<MappedLine>,
+    binaries: crate::BinaryAssets,
+    binary_bytes: usize,
+    working_directory: PathBuf,
 }
 impl SourceDocument {
     pub fn has_disable_section(&self) -> bool {
@@ -104,6 +107,9 @@ impl SourceDocument {
             origin: origin.clone(),
             text: String::new(),
             lines: Vec::new(),
+            binaries: crate::BinaryAssets::new(),
+            binary_bytes: 0,
+            working_directory: working_directory.to_owned(),
         };
         let mut stack = origin.path.iter().cloned().collect::<Vec<_>>();
         doc.append(
@@ -129,6 +135,24 @@ impl SourceDocument {
                 origin: self.origin.clone(),
                 line,
             })
+    }
+    /// Binary dependencies are captured before Lua and keyed to immutable document lines.
+    pub fn binary(&self, line: usize) -> Option<std::sync::Arc<[u8]>> {
+        self.binaries.get(&line).cloned()
+    }
+    pub fn resolve_path(
+        &self,
+        line: usize,
+        literal: &str,
+        extension: Option<&str>,
+    ) -> AaResult<PathBuf> {
+        resolve_path(
+            literal,
+            &self.location(line).origin,
+            &self.working_directory,
+            extension,
+        )
+        .map_err(|e| self.diagnostic(Diagnostic { line, ..e }))
     }
     fn append(
         &mut self,
@@ -175,6 +199,42 @@ impl SourceDocument {
             };
             if let SourceLine::Asm(text) = &kind {
                 let text = text.trim();
+                if let Some(open) = text.find('(')
+                    && text[..open].trim().eq_ignore_ascii_case("loadbinary")
+                {
+                    let bytes = (|| {
+                        if !text.ends_with(')') {
+                            return Err(Diagnostic::new(1, "loadbinary must end with ')'"));
+                        }
+                        let args = crate::syntax::arguments(&text[open + 1..text.len() - 1], 1)?;
+                        if args.len() != 2 {
+                            return Err(Diagnostic::new(
+                                1,
+                                "loadbinary expects an address and literal path",
+                            ));
+                        }
+                        let path = resolve_path(&args[1], origin, cwd, None)?;
+                        let mut bytes = Vec::new();
+                        std::fs::File::open(&path)
+                            .and_then(|f| {
+                                f.take((crate::syntax::MAX_BYTES - self.binary_bytes + 1) as u64)
+                                    .read_to_end(&mut bytes)
+                            })
+                            .map_err(|e| {
+                                Diagnostic::new(1, format!("loadbinary {}: {e}", path.display()))
+                            })?;
+                        if self.binary_bytes + bytes.len() > crate::syntax::MAX_BYTES {
+                            return Err(Diagnostic::new(
+                                1,
+                                "binary dependency snapshots exceed 16 MiB",
+                            ));
+                        }
+                        Ok(bytes)
+                    })()
+                    .map_err(|e| mapped.diagnostic(e))?;
+                    self.binary_bytes += bytes.len();
+                    self.binaries.insert(self.lines.len() + 1, bytes.into());
+                }
                 if let Some(open) = text.find('(')
                     && text[..open].trim().eq_ignore_ascii_case("include")
                 {
@@ -269,6 +329,39 @@ impl SourceDocument {
         }
         Ok(())
     }
+}
+
+fn resolve_path(
+    literal: &str,
+    origin: &SourceOrigin,
+    cwd: &Path,
+    extension: Option<&str>,
+) -> AaResult<PathBuf> {
+    let mut name = literal.trim();
+    if name.starts_with(['\'', '"']) {
+        if name.len() < 2 || name.as_bytes().first() != name.as_bytes().last() {
+            return Err(Diagnostic::new(1, "unterminated dependency path"));
+        }
+        name = &name[1..name.len() - 1];
+    }
+    if name.is_empty() || name.contains('\0') {
+        return Err(Diagnostic::new(1, "invalid dependency path"));
+    }
+    let mut path = PathBuf::from(name);
+    if let Some(extension) = extension
+        && path.extension().is_none_or(|s| s.is_empty())
+    {
+        path.set_extension(extension);
+    }
+    if !path.is_absolute() {
+        path = origin
+            .path
+            .as_ref()
+            .and_then(|p| p.parent())
+            .unwrap_or(cwd)
+            .join(path);
+    }
+    Ok(std::fs::canonicalize(&path).unwrap_or(path))
 }
 
 /// Remove inactive architecture blocks without changing line positions.

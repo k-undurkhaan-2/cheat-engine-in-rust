@@ -1,4 +1,4 @@
-use crate::{planner::*, syntax::AaResult};
+use crate::{PreparedScript, planner::*, syntax::AaResult};
 use ce_core::*;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -217,11 +217,26 @@ impl Engine {
         expanded: &str,
         cancel: &Cancellation,
     ) -> AaResult<ActivationHandle> {
+        self.enable_prepared(source, &PreparedScript::plain(expanded), cancel)
+    }
+    pub fn enable_prepared(
+        &mut self,
+        source: &str,
+        expanded: &PreparedScript,
+        cancel: &Cancellation,
+    ) -> AaResult<ActivationHandle> {
         self.start(source, expanded, false, false, cancel)
             .map(|h| h.expect("enable publishes an activation"))
     }
     pub fn check(&mut self, expanded: &str, cancel: &Cancellation) -> AaResult<()> {
-        self.start(expanded, expanded, true, false, cancel)
+        self.check_prepared(&PreparedScript::plain(expanded), cancel)
+    }
+    pub fn check_prepared(
+        &mut self,
+        expanded: &PreparedScript,
+        cancel: &Cancellation,
+    ) -> AaResult<()> {
+        self.start(&expanded.text, expanded, true, false, cancel)
             .map(|_| ())
     }
     /// Validate an inactive disable section without permitting resource creation.
@@ -230,7 +245,14 @@ impl Engine {
         expanded: &str,
         cancel: &Cancellation,
     ) -> AaResult<()> {
-        self.start(expanded, expanded, true, true, cancel)
+        self.check_inactive_disable_prepared(&PreparedScript::plain(expanded), cancel)
+    }
+    pub fn check_inactive_disable_prepared(
+        &mut self,
+        expanded: &PreparedScript,
+        cancel: &Cancellation,
+    ) -> AaResult<()> {
+        self.start(&expanded.text, expanded, true, true, cancel)
             .map(|_| ())
     }
     /// Check the saved disable section with its activation-local symbols and allocations.
@@ -238,6 +260,14 @@ impl Engine {
         &self,
         handle: ActivationHandle,
         expanded: &str,
+        cancel: &Cancellation,
+    ) -> AaResult<()> {
+        self.check_disable_prepared(handle, &PreparedScript::plain(expanded), cancel)
+    }
+    pub fn check_disable_prepared(
+        &self,
+        handle: ActivationHandle,
+        expanded: &PreparedScript,
         cancel: &Cancellation,
     ) -> AaResult<()> {
         self.validate_handle(handle)?;
@@ -267,7 +297,7 @@ impl Engine {
     fn start(
         &mut self,
         source: &str,
-        expanded: &str,
+        expanded: &PreparedScript,
         check: bool,
         disabling: bool,
         cancel: &Cancellation,
@@ -336,8 +366,11 @@ impl Engine {
             // New code blocks are complete and flushed before any existing entry point is patched.
             let mut order: Vec<_> = (0..plan.writes.len()).collect();
             order.sort_by_key(|&i| {
-                !(in_allocation(&record, plan.writes[i].address)
-                    || within(globals.values(), plan.writes[i].address))
+                (
+                    !plan.writes[i].binary,
+                    !(in_allocation(&record, plan.writes[i].address)
+                        || within(globals.values(), plan.writes[i].address)),
+                )
             });
             for i in order {
                 cancel.check().map_err(|e| diag(plan.writes[i].line, e))?;
@@ -455,6 +488,14 @@ impl Engine {
         &mut self,
         handle: ActivationHandle,
         expanded: Option<&str>,
+        cancel: &Cancellation,
+    ) -> AaResult<()> {
+        self.disable_prepared(handle, expanded.map(PreparedScript::plain).as_ref(), cancel)
+    }
+    pub fn disable_prepared(
+        &mut self,
+        handle: ActivationHandle,
+        expanded: Option<&PreparedScript>,
         cancel: &Cancellation,
     ) -> AaResult<()> {
         self.validate_handle(handle)?;

@@ -222,3 +222,22 @@ the same CLI, Lua and CT coordinator. Both kinds of Lua execute during checks
 with `syntaxcheck = true`; the previous global value is restored on success,
 failure and nested checks. Errors point to the originating file/include chain
 or the Lua block that generated the call. Lua side effects are not rolled back.
+
+## Binary dependencies (0.7.1)
+
+`loadbinary(address,path)` writes raw file bytes at the supplied address before
+ordinary assembly writes. It does not move the assembly cursor. File names are
+literal, with no define expansion or implicit extension/search directories.
+Relative paths use the containing source/include file, the CT directory, or the
+session's original working directory for text-only scripts.
+
+Both selected-architecture sections snapshot their binary dependencies together
+with static includes before any Lua executes. Changes to files or the working
+directory therefore cannot change a saved DISABLE operation. Lua-generated
+`loadbinary` directives are rejected. Binary snapshots have a separate combined
+16 MiB limit and retain raw bytes; the existing 1 MiB text and 16 MiB emitted-data
+limits also apply. Checks read dependencies but do not apply their patches.
+
+Binary writes use the same conflict checks, protection changes and recovery
+journals as assembly writes, including partial-write failure recovery. Overlap
+with another binary or assembly write is an error.

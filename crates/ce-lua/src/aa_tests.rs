@@ -164,6 +164,51 @@ luacall(stopped = (stopped or 0) + 1)
 }
 
 #[test]
+fn binary_dependencies_are_snapshotted_before_lua_and_survive_file_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("enable.bin"), [1, 2, 3]).unwrap();
+    std::fs::write(dir.path().join("disable.bin"), [7, 8, 9]).unwrap();
+    let (mut r, memory) = runtime();
+    let source = "[ENABLE]\nluacall(binary_visits=(binary_visits or 0)+1)\nloadbinary(10000,enable.bin)\n[DISABLE]\nloadbinary(10000,disable.bin)";
+    r.aa_check_with_origin(source, SourceOrigin::file(dir.path().join("test.cea")))
+        .unwrap();
+    assert_eq!(&memory.bytes.lock().unwrap()[..3], &[0x90; 3]);
+    table(&r, source);
+    let path = dir.path().join("test.ct");
+    r.context.table.lock().unwrap().save(&path).unwrap();
+    *r.context.table.lock().unwrap() = CheatTable::load(&path).unwrap();
+    r.execute(
+        "record=getAddressList().getMemoryRecordByID(1); record.Active=true",
+        "binary CT enable",
+    )
+    .unwrap();
+    assert_eq!(&memory.bytes.lock().unwrap()[..3], &[1, 2, 3]);
+    std::fs::remove_file(dir.path().join("enable.bin")).unwrap();
+    std::fs::write(dir.path().join("disable.bin"), [0]).unwrap();
+    std::fs::remove_file(dir.path().join("disable.bin")).unwrap();
+    r.execute(
+        "record.Active=false; assert(binary_visits==2)",
+        "binary CT disable snapshot",
+    )
+    .unwrap();
+    assert_eq!(&memory.bytes.lock().unwrap()[..3], &[7, 8, 9]);
+    let error = r
+        .aa_check_with_origin(source, SourceOrigin::file(dir.path().join("test.cea")))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("enable.bin"), "{error}");
+    assert_eq!(r.lua.globals().get::<u32>("binary_visits").unwrap(), 2);
+    let error = r
+        .aa_check("{$lua}\nreturn 'loadbinary(10000,dynamic.bin)'\n{$asm}")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("AA 2:") && error.contains("static dependency snapshot"),
+        "{error}"
+    );
+}
+
+#[test]
 fn inline_lua_errors_keep_file_and_generated_block_locations() {
     let (mut r, memory) = runtime();
     let dir = tempfile::tempdir().unwrap();

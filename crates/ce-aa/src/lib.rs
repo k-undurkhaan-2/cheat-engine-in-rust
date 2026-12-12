@@ -4,7 +4,9 @@ mod inline;
 pub use inline::inline_lua;
 mod planner;
 mod relocate;
+mod script;
 mod source;
+pub use script::{BinaryAssets, PreparedScript};
 mod structure;
 mod syntax;
 pub use engine::*;
@@ -12,6 +14,8 @@ pub use source::{
     SourceDocument, SourceLocation, SourceOrigin, filter_architecture, language_markers,
 };
 pub use syntax::section;
+#[cfg(test)]
+mod binary_tests;
 #[cfg(test)]
 mod phase7_tests;
 #[cfg(test)]

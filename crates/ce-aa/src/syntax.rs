@@ -193,7 +193,7 @@ pub(crate) fn parse(source: &str) -> AaResult<Parsed> {
             let name = text[..open].trim().to_ascii_lowercase();
             let args = arguments(&text[open + 1..text.len() - 1], number)?;
             let expected = match name.as_str() {
-                "define" | "assert" | "aobscan" | "readmem" | "fullaccess" => 2..=2,
+                "define" | "assert" | "aobscan" | "readmem" | "fullaccess" | "loadbinary" => 2..=2,
                 "alloc" | "globalalloc" => 2..=3,
                 "align" => 1..=2,
                 "reassemble" => 1..=1,

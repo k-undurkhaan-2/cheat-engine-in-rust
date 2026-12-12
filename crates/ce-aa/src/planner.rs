@@ -16,6 +16,7 @@ pub(crate) struct Write {
     pub address: u64,
     pub bytes: Vec<u8>,
     pub line: usize,
+    pub binary: bool,
 }
 pub(crate) struct Plan {
     pub writes: Vec<Write>,
@@ -207,7 +208,7 @@ fn data_bytes(
 pub(crate) fn prepare(
     memory: &Arc<dyn MemoryAccess>,
     external: &BTreeMap<String, u64>,
-    source: &str,
+    source: &crate::PreparedScript,
     seed: &BTreeMap<String, u64>,
     resources: Resources<'_>,
     disabling: bool,
@@ -218,8 +219,8 @@ pub(crate) fn prepare(
         globals,
         created,
     } = resources;
-    let source = crate::filter_architecture(source, memory.pointer_width())?;
-    let parsed = parse(&source)?;
+    let filtered = crate::filter_architecture(&source.text, memory.pointer_width())?;
+    let parsed = parse(&filtered)?;
     let mut symbols = external.clone();
     symbols.extend(seed.clone());
     for module in memory.modules().map_err(|e| diag(1, e))? {
@@ -242,7 +243,14 @@ pub(crate) fn prepare(
             Kind::Directive(name, args) => Kind::Directive(
                 name.clone(),
                 args.iter()
-                    .map(|s| expand(s, &parsed.defines, line.number))
+                    .enumerate()
+                    .map(|(i, s)| {
+                        if name == "loadbinary" && i == 1 {
+                            Ok(s.clone())
+                        } else {
+                            expand(s, &parsed.defines, line.number)
+                        }
+                    })
                     .collect::<AaResult<_>>()?,
             ),
             Kind::Origin(s) => Kind::Origin(expand(s, &parsed.defines, line.number)?),
@@ -250,6 +258,7 @@ pub(crate) fn prepare(
             Kind::Data(w, s) => Kind::Data(*w, expand(s, &parsed.defines, line.number)?),
         };
         let expressions: Vec<&str> = match &kind {
+            Kind::Directive(name, args) if name == "loadbinary" => vec![&args[0]],
             Kind::Directive(_, args) => args.iter().map(String::as_str).collect(),
             Kind::Origin(s) | Kind::Instruction(s) | Kind::Data(_, s) => vec![s],
         };
@@ -597,6 +606,7 @@ pub(crate) fn prepare(
                 address,
                 bytes,
                 line: n,
+                binary: false,
             });
         }
         if placed != parsed.labels {
@@ -610,6 +620,31 @@ pub(crate) fn prepare(
         symbols = next_symbols;
     }
     let mut writes = final_writes.ok_or_else(|| diag(1, "assembly layout did not converge"))?;
+    let mut emitted: usize = writes.iter().map(|w| w.bytes.len()).sum();
+    for line in &lines {
+        if let Kind::Directive(name, args) = &line.kind
+            && name == "loadbinary"
+        {
+            let bytes = source.binaries.get(&line.number).ok_or_else(|| diag(line.number, "loadbinary requires a static dependency snapshot; Lua-generated loadbinary is unsupported"))?;
+            let address = eval(&args[0], &**memory, &symbols, line.number)?;
+            if bytes.is_empty() {
+                continue;
+            }
+            emitted = emitted
+                .checked_add(bytes.len())
+                .ok_or_else(|| diag(line.number, "output size overflow"))?;
+            if emitted > MAX_BYTES {
+                return Err(diag(line.number, "assembled bytes exceed 16 MiB"));
+            }
+            checked_range(&**memory, address, bytes.len()).map_err(|e| diag(line.number, e))?;
+            writes.push(Write {
+                address,
+                bytes: bytes.to_vec(),
+                line: line.number,
+                binary: true,
+            });
+        }
+    }
     writes.sort_by_key(|w| w.address);
     for pair in writes.windows(2) {
         if pair[0].address + pair[0].bytes.len() as u64 > pair[1].address {

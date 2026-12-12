@@ -35,10 +35,17 @@ struct DisableInfo(ActivationHandle);
 impl mlua::UserData for DisableInfo {}
 struct Expansion {
     text: String,
+    binaries: ce_aa::BinaryAssets,
     origins: Vec<usize>,
     document: Arc<SourceDocument>,
 }
 impl Expansion {
+    fn prepared(&self) -> ce_aa::PreparedScript {
+        ce_aa::PreparedScript {
+            text: self.text.clone(),
+            binaries: self.binaries.clone(),
+        }
+    }
     fn diagnostic(&self, mut error: Diagnostic) -> Error {
         error.line = self
             .origins
@@ -72,6 +79,7 @@ fn expand(
     let result = (|| -> mlua::Result<Expansion> {
         let mut expansion = Expansion {
             text: String::new(),
+            binaries: ce_aa::BinaryAssets::new(),
             origins: Vec::new(),
             document: document.clone(),
         };
@@ -122,6 +130,11 @@ fn expand(
                 expansion.text.push('\n');
                 expansion.origins.push(index + 1);
             } else {
+                if let Some(bytes) = document.binary(index + 1) {
+                    expansion
+                        .binaries
+                        .insert(expansion.origins.len() + 1, bytes);
+                }
                 expansion.text.push_str(line);
                 expansion.text.push('\n');
                 expansion.origins.push(index + 1);
@@ -190,7 +203,7 @@ fn enable_with_origin(
         .engine
         .lock()
         .map_err(|_| invalid("AA lock"))?
-        .enable(source, &expanded.text, &context.cancel)
+        .enable_prepared(source, &expanded.prepared(), &context.cancel)
         .map_err(|e| expanded.diagnostic(e))?;
     state
         .documents
@@ -238,7 +251,11 @@ fn disable(lua: &Lua, context: &ScriptContext, handle: ActivationHandle) -> Resu
             .engine
             .lock()
             .map_err(|_| invalid("AA lock"))?
-            .disable(handle, expanded.as_ref().map(|s| s.text.as_str()), &cleanup)
+            .disable_prepared(
+                handle,
+                expanded.as_ref().map(Expansion::prepared).as_ref(),
+                &cleanup,
+            )
             .map_err(|e| {
                 expanded
                     .as_ref()
@@ -446,16 +463,16 @@ fn check_with_origin(
     let mut engine = state.engine.lock().map_err(|_| invalid("AA lock"))?;
     if let Some(active) = active {
         return engine
-            .check_disable(active.handle, &expanded.text, &context.cancel)
+            .check_disable_prepared(active.handle, &expanded.prepared(), &context.cancel)
             .map_err(|e| expanded.diagnostic(e));
     }
     if !enabling {
         return engine
-            .check_inactive_disable(&expanded.text, &context.cancel)
+            .check_inactive_disable_prepared(&expanded.prepared(), &context.cancel)
             .map_err(|e| expanded.diagnostic(e));
     }
     engine
-        .check(&expanded.text, &context.cancel)
+        .check_prepared(&expanded.prepared(), &context.cancel)
         .map_err(|e| expanded.diagnostic(e))
 }
 impl LuaRuntime {
