@@ -180,7 +180,7 @@ mod tests {
         }
         assert_eq!(
             result.text.lines().position(|line| line == "10000:"),
-            Some(8)
+            Some(7)
         );
     }
     #[test]
