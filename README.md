@@ -19,7 +19,7 @@ See [Phase 7 Auto Assembler compatibility](docs/phase7.md),
 [AA compatibility list](docs/aa-compatibility.md), and the
 [recorded acceptance results](#release-validation).
 
-## Version 0.7.1 draft preparation
+## Version 0.7.1 pre-release
 
 `0.7.1` adds target architecture blocks, packed structure definitions, inline Lua
 calls and binary dependency snapshots for x86/x64. Native x64 targets also gain
@@ -36,7 +36,10 @@ waiting. See [0.7.1 release notes](docs/releases/0.7.1.md),
 [the full lifecycle contract](docs/phase7.md) and
 [the complete examples](examples/aa/phase7/v0.7.1/compatibility.ct).
 
-This delivery ends at a draft PR. It does not create a tag or publish a release.
+Download the [v0.7.1 pre-release](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/releases/tag/v0.7.1).
+The archive includes both Lua runtimes, complete dependency notices and
+a file manifest. See [release notes](docs/releases/0.7.1.md) for provenance,
+validation and signature verification.
 
 ## Retained 0.7.0 baseline
 
@@ -84,18 +87,10 @@ each desktop OS. Precompiled DLL calls and AA require no external compiler;
 require the x64 Visual C++ v14 runtime. The Python snapshot tools require Python
 3.11 or newer.
 
-The merged `0.7.0` implementation passed
-[master Windows acceptance](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/48064197114),
-including both Lua backends, Phase 4–7 suites and compiler-free package/Ctrl+C
-checks. The [validation below](#release-validation) and
-[release record](docs/releases/0.7.0.md) identify the tested source, artifact
-digest and publication requirements.
-The planned portable asset is `cer-0.7.0-windows-x86_64-msvc.zip`, accompanied by
-a validation archive, signed `SHA256SUMS` and the signing public key. Final
-archives, a signed `v0.7.0` tag and publication remain pending. The retained
-[CI distribution](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/48064197114/artifacts/16168574657)
-is an implementation-baseline build. Published downloads are listed on
-[GitHub Releases](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/releases).
+Published packages preserve every EXE/DLL from their selected successful Windows
+CI build. The release manifest identifies the exact source, run and artifact.
+Download the signed checksum manifest alongside the portable archive. The
+[release record](docs/releases/0.7.1.md) explains provenance and signature checks.
 
 ## Build and verify
 
@@ -124,7 +119,7 @@ foreach ($backend in @('lua53', 'lua54')) {
 python scripts/verify_package.py --static-only
 ```
 
-The [Windows workflow](.github/workflows/windows.yml) runs the full workspace
+The [Windows workflow](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/blob/ec586912d51dd92f697f59a4b5067d23c11e3aa8/.github/workflows/windows.yml) runs the full workspace
 tests and explicit native acceptance suites for both Lua backends. The x86
 fixture must be built before integration tests; `CER_X86_TARGET` can override its
 path. A direct `cargo build --locked --workspace --release` produces `cer.exe`,
@@ -384,62 +379,29 @@ prevents silently discarding the session. See the
 
 ## Release validation
 
-The v0.7.1 suites read the workspace version and bind runtime evidence to the
-checked-out source SHA, backend, architecture and CI run/attempt. The expected
-hosted test names live in [the acceptance manifest](scripts/phase7-tests.json).
-The v0.7.1 implementation at
-[`9938d63`](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/commit/9938d630a319e7afb7e3b5790d67195ace24a583)
-passed [Windows run 48966649632](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/48966649632):
-200 workspace tests and 30 separate native acceptance tests per Lua backend,
-including 70 AA unit/mock tests, 21 Lua AA regressions and 14 hosted Phase 7
-cases. Formatting, Clippy, x86 fixture builds, x64 release builds, all five
-controlled probe scenarios and the dual-runtime compiler-free package also passed. See
-[the release notes](docs/releases/0.7.1.md) and
-[the source-bound evidence index](docs/releases/0.7.1-validation.json).
-The following results are retained historical evidence for v0.7.0.
+The verified v0.7.1 build at [`ec586912`](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/commit/ec586912d51dd92f697f59a4b5067d23c11e3aa8) passed
+[master Windows run 48996377550](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/48996377550), attempt 1.
+Each Lua backend passed 204 workspace tests and 30 separate native
+acceptance tests: Phase 4 / 5 / 6 / 7 passed 4 / 8 / 4 / 14 respectively.
+Formatting, Clippy, x86 fixture builds, x64 release builds, all five controlled
+probe scenarios and compiler-free package acceptance passed. The source
+[acceptance manifest](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/blob/ec586912d51dd92f697f59a4b5067d23c11e3aa8/scripts/phase7-tests.json)
+and hosted evidence record actual Phase 7 test names and counts.
 
-The merged `0.7.0` implementation at
-[`8e3e205`](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/commit/8e3e205c498193cc2b873016e5cedb9dbdbb92f8)
-passed [master CI run 48064197114](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/48064197114)
-on December 8, 2026, using GitHub-hosted Windows Server 2025.
-[PR #11 CI run 48036161604](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/48036161604)
-also passed, including the scan comparison. Its tested merge commit
-[`aaf4403`](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/commit/aaf440354123d4c349657eb7d31c42ad9877162a)
-has the same source tree as `8e3e205`
-(`c92d7fc6974e49f58dad9ff91c24eda5205ccdfe`).
-Both runs include the managed-global label collision fix. Checks for subsequent
-revisions are available in the
-[Windows workflow](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/workflows/windows.yml).
+[PR #13 run 48984390017](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/48984390017) tested a matching source tree
+and retained raw scan comparisons for 15 scenario/size cells, with no final
+elapsed or matching-phase flags above 10% against the retained project baseline.
+Native acceptance used GitHub-hosted Windows Server 2025. Local package
+verification is static; each published package checks all 13 EXE/DLL files
+against its selected CI distribution.
 
-| Acceptance group | Recorded result |
-| --- | --- |
-| Workspace tests | 157 passed per Lua backend; 21 native tests run separately below. Formatting, Clippy and release builds also passed. |
-| Phase 4 DLL regression | 4 passed per backend. |
-| Phase 5 native acceptance | 8 passed per backend, including persistent DLL state, x64 injected CER/C calls, cancellation/disconnect handling, executed x86/x64 code caves, mixed Lua/ASM, CT activation and CLI cleanup. |
-| Phase 6 region metadata | 4 passed per backend, covering x64/WOW64 fixed and rediscovered captures through protection changes, decommit and release; isolated/inproc region queries for both target widths and injected queries for x64. |
-| Phase 7 AA compatibility | 5 passed per backend, covering x86/x64 reassembly, shared allocations, alignment, include origins and saved dependencies, Lua/CT activation and cleanup. |
-| Rust/Python snapshot readers | 12 capture combinations and 24 frames compared per backend across x64/x86; 5 offline region-metadata validation tests also passed per backend. |
-| Controlled x64 probe | All 5 success/failure/timeout/target-exit scenarios passed. |
-| CI distribution | Static package inspection and dual Lua, compiler-free DLL/AA execution, all three DLL modes, CER V1-V3, adjacent dependencies, paths with spaces, stdio/cwd/exit, Ctrl+C and companion validation passed. Phase 7 checks include extracted nested includes from another working directory, global pool cleanup and AA Ctrl+C cleanup. |
-| Scan comparison | 15 scenario/size cells; no latest elapsed or matching-phase flags above 10% against the retained scan baseline. |
-
-Both runs produced `phase4-dll-*`, `phase5-runtime-*`, `phase6-runtime-*`,
-`phase7-runtime-*`, `phase4-probe-*` and `phase4-package-evidence` artifacts, plus the tested
-`cer-windows-x64` distribution. The PR run also produced `phase3-benchmarks` with
-environment details and raw JSON/CSV samples. Native acceptance logs and JSON
-bind results to the checkout SHA, run ID, backend and expected test count. These
-results describe those CI builds. The downloaded master artifact's SHA-256,
-all 141 extracted files and 38 required-file/PE checks were verified locally;
-the downloaded executables were not run locally. The
-[evidence index](docs/releases/0.7.0-validation.json) records the immutable build
-and artifact identities. Final download archives require their own packaging,
-manifest and signature verification. See the
-[publication checklist](docs/releases/0.7.0.md#publication-checklist),
-[phase 5 reproduction and evidence](docs/phase5.md#reproduction-and-evidence),
-[phase 6 verification](docs/phase6.md#verification) and
-[Phase 7 verification](docs/phase7.md#examples-and-verification) for the hosted scripts.
-The phase 4 injection prototype remains a controlled regression fixture alongside
-the production x64 injected mode.
+The [implementation evidence index](docs/releases/0.7.1-validation.json) records
+that verified build. Final tag and build identities are recorded separately in
+the distributed release manifest and validation archive, which retain hosted
+verdicts and logs, artifact digest checks and final manifest/PE verification.
+See [release notes](docs/releases/0.7.1.md) for the record and validation limits.
+Historical v0.7.0 evidence remains in
+[its original index](docs/releases/0.7.0-validation.json).
 
 ## Scope
 
@@ -455,5 +417,6 @@ Project-owned code is licensed under the [MIT License](LICENSE).
 Third-party components retain their own licenses. The vendored assembler
 revisions and license locations are listed in the
 [assembler provenance](https://github.com/k-undurkhaan-2/cheat-engine-in-rust/blob/master/vendor/README.md).
-Portable packages include AsmTK, AsmJit, iced-x86 and its dependency notices under
-`licenses/`.
+The package includes Cargo, native-runtime, assembler and Rust standard-library
+notices under `licenses/`, indexed by `THIRD-PARTY-NOTICES.json` and
+`THIRD-PARTY-NOTICES.txt`.

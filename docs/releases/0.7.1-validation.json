@@ -1,16 +1,6 @@
 {
   "version": "0.7.1",
-  "status": "Validated implementation for a draft PR; no merge, tag or release performed.",
-  "verified_at": "2026-12-12",
-  "source_commit": "9938d630a319e7afb7e3b5790d67195ace24a583",
-  "source_tree": "be4e016ccb41110ceab43cd7b077749f55ea2268",
-  "workflow": {
-    "id": 48966649632,
-    "attempt": 1,
-    "url": "https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/48966649632",
-    "conclusion": "success",
-    "event": "push"
-  },
+  "status": "Validated implementation baseline; final publication identities are recorded in the signed tag and distributed release manifests.",
   "architectures": {
     "controller": "x64",
     "script_features": [
@@ -20,14 +10,80 @@
     "native_execution": "x64",
     "x86_native_rejected": true
   },
+  "source_commit": "ec586912d51dd92f697f59a4b5067d23c11e3aa8",
+  "source_tree": "da24006729b06698b16bc6aa86f68b6c82464b94",
+  "master_run": {
+    "id": 48996377550,
+    "attempt": 1,
+    "url": "https://github.com/k-undurkhaan-2/cheat-engine-in-rust/actions/runs/48996377550",
+    "conclusion": "success"
+  },
   "acceptance": {
     "lua53": {
-      "workspace_passed": 200,
+      "workspace_passed": 204,
       "workspace_failed": 0,
       "native_tests_run_separately": 30,
-      "ce_aa_unit_tests_passed": 70,
-      "lua_aa_tests_passed": 21,
-      "phase7": {
+      "snapshot_combinations": 12,
+      "snapshot_frames": 24,
+      "python_region_tests_passed": 5,
+      "phase4_passed": 4,
+      "phase4_evidence": {
+        "suite": "dll_e2e",
+        "backend": "lua53",
+        "verified": true,
+        "exit_code": 0,
+        "expected_tests": 4,
+        "runtime_executed": true,
+        "source_revision": "ec586912d51dd92f697f59a4b5067d23c11e3aa8",
+        "run_id": "48996377550",
+        "run_attempt": "1"
+      },
+      "phase5_passed": 8,
+      "phase5_evidence": {
+        "suite": "phase5_e2e",
+        "backend": "lua53",
+        "verified": true,
+        "exit_code": 0,
+        "expected_tests": 8,
+        "runtime_executed": true,
+        "source_revision": "ec586912d51dd92f697f59a4b5067d23c11e3aa8",
+        "run_id": "48996377550",
+        "run_attempt": "1",
+        "architectures": [
+          "x86",
+          "x64"
+        ],
+        "dll_modes": [
+          "isolated",
+          "inproc",
+          "injected"
+        ],
+        "injected_architecture": "x64"
+      },
+      "phase6_passed": 4,
+      "phase6_evidence": {
+        "suite": "phase6_e2e",
+        "backend": "lua53",
+        "verified": true,
+        "exit_code": 0,
+        "expected_tests": 4,
+        "runtime_executed": true,
+        "source_revision": "ec586912d51dd92f697f59a4b5067d23c11e3aa8",
+        "run_id": "48996377550",
+        "run_attempt": "1",
+        "architectures": [
+          "x86",
+          "x64"
+        ],
+        "dll_modes": [
+          "isolated",
+          "inproc",
+          "injected"
+        ],
+        "injected_architecture": "x64"
+      },
+      "phase7_passed": 14,
+      "phase7_evidence": {
         "suite": "phase7_e2e",
         "backend": "lua53",
         "verified": true,
@@ -70,8 +126,8 @@
         "failed_tests": 0,
         "ignored_tests": 0,
         "runtime_executed": true,
-        "source_revision": "9938d630a319e7afb7e3b5790d67195ace24a583",
-        "run_id": "48966649632",
+        "source_revision": "ec586912d51dd92f697f59a4b5067d23c11e3aa8",
+        "run_id": "48996377550",
         "run_attempt": "1",
         "architectures": [
           "x86",
@@ -93,70 +149,73 @@
           "createthread",
           "createthreadandwait"
         ]
-      },
-      "retained_suites": {
-        "phase4": {
-          "suite": "dll_e2e",
-          "backend": "lua53",
-          "verified": true,
-          "exit_code": 0,
-          "expected_tests": 4,
-          "runtime_executed": true,
-          "source_revision": "9938d630a319e7afb7e3b5790d67195ace24a583",
-          "run_id": "48966649632",
-          "run_attempt": "1"
-        },
-        "phase5": {
-          "suite": "phase5_e2e",
-          "backend": "lua53",
-          "verified": true,
-          "exit_code": 0,
-          "expected_tests": 8,
-          "runtime_executed": true,
-          "source_revision": "9938d630a319e7afb7e3b5790d67195ace24a583",
-          "run_id": "48966649632",
-          "run_attempt": "1",
-          "architectures": [
-            "x86",
-            "x64"
-          ],
-          "dll_modes": [
-            "isolated",
-            "inproc",
-            "injected"
-          ],
-          "injected_architecture": "x64"
-        },
-        "phase6": {
-          "suite": "phase6_e2e",
-          "backend": "lua53",
-          "verified": true,
-          "exit_code": 0,
-          "expected_tests": 4,
-          "runtime_executed": true,
-          "source_revision": "9938d630a319e7afb7e3b5790d67195ace24a583",
-          "run_id": "48966649632",
-          "run_attempt": "1",
-          "architectures": [
-            "x86",
-            "x64"
-          ],
-          "dll_modes": [
-            "isolated",
-            "inproc",
-            "injected"
-          ],
-          "injected_architecture": "x64"
-        }
       }
     },
     "lua54": {
-      "workspace_passed": 200,
+      "workspace_passed": 204,
       "workspace_failed": 0,
       "native_tests_run_separately": 30,
-      "ce_aa_unit_tests_passed": 70,
-      "lua_aa_tests_passed": 21,
-      "phase7": {
+      "snapshot_combinations": 12,
+      "snapshot_frames": 24,
+      "python_region_tests_passed": 5,
+      "phase4_passed": 4,
+      "phase4_evidence": {
+        "suite": "dll_e2e",
+        "backend": "lua54",
+        "verified": true,
+        "exit_code": 0,
+        "expected_tests": 4,
+        "runtime_executed": true,
+        "source_revision": "ec586912d51dd92f697f59a4b5067d23c11e3aa8",
+        "run_id": "48996377550",
+        "run_attempt": "1"
+      },
+      "phase5_passed": 8,
+      "phase5_evidence": {
+        "suite": "phase5_e2e",
+        "backend": "lua54",
+        "verified": true,
+        "exit_code": 0,
+        "expected_tests": 8,
+        "runtime_executed": true,
+        "source_revision": "ec586912d51dd92f697f59a4b5067d23c11e3aa8",
+        "run_id": "48996377550",
+        "run_attempt": "1",
+        "architectures": [
+          "x86",
+          "x64"
+        ],
+        "dll_modes": [
+          "isolated",
+          "inproc",
+          "injected"
+        ],
+        "injected_architecture": "x64"
+      },
+      "phase6_passed": 4,
+      "phase6_evidence": {
+        "suite": "phase6_e2e",
+        "backend": "lua54",
+        "verified": true,
+        "exit_code": 0,
+        "expected_tests": 4,
+        "runtime_executed": true,
+        "source_revision": "ec586912d51dd92f697f59a4b5067d23c11e3aa8",
+        "run_id": "48996377550",
+        "run_attempt": "1",
+        "architectures": [
+          "x86",
+          "x64"
+        ],
+        "dll_modes": [
+          "isolated",
+          "inproc",
+          "injected"
+        ],
+        "injected_architecture": "x64"
+      },
+      "phase7_passed": 14,
+      "phase7_evidence": {
         "suite": "phase7_e2e",
         "backend": "lua54",
         "verified": true,
@@ -199,8 +258,8 @@
         "failed_tests": 0,
         "ignored_tests": 0,
         "runtime_executed": true,
-        "source_revision": "9938d630a319e7afb7e3b5790d67195ace24a583",
-        "run_id": "48966649632",
+        "source_revision": "ec586912d51dd92f697f59a4b5067d23c11e3aa8",
+        "run_id": "48996377550",
         "run_attempt": "1",
         "architectures": [
           "x86",
@@ -222,68 +281,14 @@
           "createthread",
           "createthreadandwait"
         ]
-      },
-      "retained_suites": {
-        "phase4": {
-          "suite": "dll_e2e",
-          "backend": "lua54",
-          "verified": true,
-          "exit_code": 0,
-          "expected_tests": 4,
-          "runtime_executed": true,
-          "source_revision": "9938d630a319e7afb7e3b5790d67195ace24a583",
-          "run_id": "48966649632",
-          "run_attempt": "1"
-        },
-        "phase5": {
-          "suite": "phase5_e2e",
-          "backend": "lua54",
-          "verified": true,
-          "exit_code": 0,
-          "expected_tests": 8,
-          "runtime_executed": true,
-          "source_revision": "9938d630a319e7afb7e3b5790d67195ace24a583",
-          "run_id": "48966649632",
-          "run_attempt": "1",
-          "architectures": [
-            "x86",
-            "x64"
-          ],
-          "dll_modes": [
-            "isolated",
-            "inproc",
-            "injected"
-          ],
-          "injected_architecture": "x64"
-        },
-        "phase6": {
-          "suite": "phase6_e2e",
-          "backend": "lua54",
-          "verified": true,
-          "exit_code": 0,
-          "expected_tests": 4,
-          "runtime_executed": true,
-          "source_revision": "9938d630a319e7afb7e3b5790d67195ace24a583",
-          "run_id": "48966649632",
-          "run_attempt": "1",
-          "architectures": [
-            "x86",
-            "x64"
-          ],
-          "dll_modes": [
-            "isolated",
-            "inproc",
-            "injected"
-          ],
-          "injected_architecture": "x64"
-        }
       }
     }
   },
+  "hosted_probe_scenarios_passed": 5,
   "package_runtime": {
     "verified": true,
-    "source_revision": "9938d630a319e7afb7e3b5790d67195ace24a583",
-    "run_id": "48966649632",
+    "source_revision": "ec586912d51dd92f697f59a4b5067d23c11e3aa8",
+    "run_id": "48996377550",
     "lua_versions": [
       "5.3",
       "5.4"
@@ -314,518 +319,138 @@
     ],
     "adjacent_dll_dependency": true
   },
-  "package_static": {
-    "verified": true,
-    "verification": "static package contents and PE imports only",
-    "runtime_executed": false,
-    "files": {
-      "cer.exe": {
-        "bytes": 8970752,
-        "sha256": "93e2e9e182ff33be80f68d8c3d04d2b2c0406132a1082c5f6368e41a913f939f",
-        "imports": [
-          "kernel32.dll",
-          "bcryptprimitives.dll",
-          "api-ms-win-core-synch-l1-2-0.dll",
-          "ntdll.dll",
-          "psapi.dll",
-          "bcrypt.dll",
-          "advapi32.dll",
-          "KERNEL32.dll",
-          "VCRUNTIME140.dll",
-          "VCRUNTIME140_1.dll",
-          "api-ms-win-crt-string-l1-1-0.dll",
-          "api-ms-win-crt-math-l1-1-0.dll",
-          "api-ms-win-crt-heap-l1-1-0.dll",
-          "api-ms-win-crt-time-l1-1-0.dll",
-          "api-ms-win-crt-runtime-l1-1-0.dll",
-          "api-ms-win-crt-stdio-l1-1-0.dll",
-          "api-ms-win-crt-locale-l1-1-0.dll",
-          "api-ms-win-crt-environment-l1-1-0.dll",
-          "api-ms-win-crt-filesystem-l1-1-0.dll",
-          "api-ms-win-crt-utility-l1-1-0.dll",
-          "api-ms-win-crt-convert-l1-1-0.dll"
-        ]
-      },
-      "cer-lua54.exe": {
-        "bytes": 9016320,
-        "sha256": "2ff4a21ada4b116c811bdf8047122e23ebbea6b0513a66f54361b5806c45c17b",
-        "imports": [
-          "kernel32.dll",
-          "bcryptprimitives.dll",
-          "api-ms-win-core-synch-l1-2-0.dll",
-          "ntdll.dll",
-          "psapi.dll",
-          "bcrypt.dll",
-          "advapi32.dll",
-          "KERNEL32.dll",
-          "VCRUNTIME140.dll",
-          "VCRUNTIME140_1.dll",
-          "api-ms-win-crt-string-l1-1-0.dll",
-          "api-ms-win-crt-math-l1-1-0.dll",
-          "api-ms-win-crt-heap-l1-1-0.dll",
-          "api-ms-win-crt-time-l1-1-0.dll",
-          "api-ms-win-crt-runtime-l1-1-0.dll",
-          "api-ms-win-crt-stdio-l1-1-0.dll",
-          "api-ms-win-crt-locale-l1-1-0.dll",
-          "api-ms-win-crt-environment-l1-1-0.dll",
-          "api-ms-win-crt-filesystem-l1-1-0.dll",
-          "api-ms-win-crt-convert-l1-1-0.dll",
-          "api-ms-win-crt-utility-l1-1-0.dll"
-        ]
-      },
-      "cer-script-host.exe": {
-        "bytes": 2665472,
-        "sha256": "f0cf283882656b48f50002e589aeddb6d552d579c09d449735f8d54db52dbcba",
-        "imports": [
-          "kernel32.dll",
-          "bcryptprimitives.dll",
-          "api-ms-win-core-synch-l1-2-0.dll",
-          "ntdll.dll",
-          "psapi.dll",
-          "KERNEL32.dll",
-          "VCRUNTIME140.dll",
-          "api-ms-win-crt-math-l1-1-0.dll",
-          "api-ms-win-crt-heap-l1-1-0.dll",
-          "api-ms-win-crt-string-l1-1-0.dll",
-          "api-ms-win-crt-runtime-l1-1-0.dll",
-          "api-ms-win-crt-stdio-l1-1-0.dll",
-          "api-ms-win-crt-locale-l1-1-0.dll"
-        ]
-      },
-      "cer-test-target.exe": {
-        "bytes": 229888,
-        "sha256": "4332c75f677e7f43f6ea49910356dca5f04e73de003fac4776289c6e890bf3eb",
-        "imports": [
-          "kernel32.dll",
-          "api-ms-win-core-synch-l1-2-0.dll",
-          "advapi32.dll",
-          "ntdll.dll",
-          "KERNEL32.dll",
-          "VCRUNTIME140.dll",
-          "api-ms-win-crt-string-l1-1-0.dll",
-          "api-ms-win-crt-runtime-l1-1-0.dll",
-          "api-ms-win-crt-math-l1-1-0.dll",
-          "api-ms-win-crt-stdio-l1-1-0.dll",
-          "api-ms-win-crt-locale-l1-1-0.dll",
-          "api-ms-win-crt-heap-l1-1-0.dll"
-        ]
-      },
-      "cer_injected_host.dll": {
-        "bytes": 2616320,
-        "sha256": "83089d4d2d7cd4d1092a341bf8ac33c8bd10553d84ac27a3ebd146b5337622c8",
-        "imports": [
-          "kernel32.dll",
-          "bcryptprimitives.dll",
-          "api-ms-win-core-synch-l1-2-0.dll",
-          "ntdll.dll",
-          "KERNEL32.dll",
-          "VCRUNTIME140.dll",
-          "api-ms-win-crt-math-l1-1-0.dll",
-          "api-ms-win-crt-heap-l1-1-0.dll",
-          "api-ms-win-crt-string-l1-1-0.dll",
-          "api-ms-win-crt-runtime-l1-1-0.dll"
-        ],
-        "exports": [
-          "cer_injected_start"
-        ]
-      },
-      "docs/phase5.md": {
-        "bytes": 9930,
-        "sha256": "425a736bfcbafe7c84597ede38801cb71208e263cb84ae1b1a3cfe042925e8e7"
-      },
-      "docs/phase6.md": {
-        "bytes": 5175,
-        "sha256": "00a1a6f39fc600c937726285187eb2a3f25ea5dedf464a8f6c528686d8ee2a73"
-      },
-      "docs/phase7.md": {
-        "bytes": 17374,
-        "sha256": "9b90929702133d40531bd31150dd4fee984ac4917ffa1e1b5c54425aafe05418"
-      },
-      "docs/aa-compatibility.md": {
-        "bytes": 9384,
-        "sha256": "40f82ec45fca89133619e2add4f47ea8b1c29d28ce2cd8ad39d5485256b63595"
-      },
-      "licenses/AsmTK-LICENSE.md": {
-        "bytes": 925,
-        "sha256": "d79e47f50caf8dc61c7ea920e364b09a34d303862b4d4752f06789623ef7c1b7"
-      },
-      "licenses/AsmJit-LICENSE.md": {
-        "bytes": 858,
-        "sha256": "13870bd53bce53fb9a9bd72e72dcceeffc547c84d9a00d3d4833737a79651828"
-      },
-      "licenses/assembler-provenance.md": {
-        "bytes": 1490,
-        "sha256": "52580cb1e2795da49d77e9893fdb47934983e37a8331123411fa0dd37f3522c5"
-      },
-      "examples/aa/code-cave.cea": {
-        "bytes": 371,
-        "sha256": "9e0d8f8d31bd3bef13157d4164d7e84ddafdab63fecc5c0f7f89f81ccb53db44"
-      },
-      "examples/aa/mixed.ct": {
-        "bytes": 524,
-        "sha256": "a828d5d2005d4fe52142888ea0c8dc77405779a1cea34e786ad7c7a780da1b26"
-      },
-      "examples/aa/mixed.lua": {
-        "bytes": 544,
-        "sha256": "339c5b5489e51452416bf012c7dab1016e64b25f58e9ed3881f15e7c8637594c"
-      },
-      "sdk/cer.hpp": {
-        "bytes": 9509,
-        "sha256": "292bbab263aeaf46e3a60d854abb426588dc2fdfaf29d8f8ba86728381dbc1bb"
-      },
-      "docs/phase4.md": {
-        "bytes": 11338,
-        "sha256": "84e7c972baf8b46776cbde06da78eccc8355d469c77f582b517ad1481be56f47"
-      },
-      "docs/dll-calls.md": {
-        "bytes": 10950,
-        "sha256": "aefc9774d5b4a5fbf44defff09deef39eb1660ba33aa1163942a0a769218491b"
-      },
-      "examples/dll/specs/add.json": {
-        "bytes": 134,
-        "sha256": "50876fa008c8a2f03523c1c1cab0f1537f2d189791140aab8920a12ec823451f"
-      },
-      "examples/dll/specs/buffers.json": {
-        "bytes": 375,
-        "sha256": "f85d96b65ebf1fb43403ebf151cf5bc9fcdeac20ad413b3c5b15fd6bb950e9ae"
-      },
-      "licenses/iced-x86-LICENSE.txt": {
-        "bytes": 1114,
-        "sha256": "93a47598376fd3f276b631e75149340087153c6ff1635a53c5790249e9124e2d"
-      },
-      "licenses/lazy_static-LICENSE-MIT.txt": {
-        "bytes": 1023,
-        "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-      },
-      "licenses/lazy_static-LICENSE-APACHE.txt": {
-        "bytes": 10847,
-        "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-      },
-      "examples/aa/phase7/shared.cea": {
-        "bytes": 146,
-        "sha256": "fbc3ac66552829c5ac96f02fc7956c6b28780948f7865b383e9150eaff90ce9f"
-      },
-      "examples/aa/phase7/reassemble.cea": {
-        "bytes": 225,
-        "sha256": "d0e8c41cd3531cb85bbb27314c6486af0ef84f58ffb89d6caa3d11128569bd89"
-      },
-      "examples/aa/phase7/shared.lua": {
-        "bytes": 800,
-        "sha256": "25b16ea2dfb5a86a1c3d096abf381835d4507189614642c6aeea3864a75510b2"
-      },
-      "examples/aa/phase7/compatibility.ct": {
-        "bytes": 797,
-        "sha256": "3aa8ed48a5f8053eb17d3ca9df33ffbeb00f8c44e76c50ad1b8e2b20ff6b8277"
-      },
-      "examples/aa/phase7/parts/entry.cea": {
-        "bytes": 92,
-        "sha256": "59546b4ac199965140bb5337c47a48635271376a00d922e30eb61db148bc1ac2"
-      },
-      "examples/aa/phase7/parts/restore.cea": {
-        "bytes": 32,
-        "sha256": "145f4528385445708b37916f133a2df9fd641cadde71d604d67a3024df56c903"
-      },
-      "examples/aa/phase7/parts/shared.cea": {
-        "bytes": 53,
-        "sha256": "dfd783fe450ba1064d018a2578d48208d0828254f443bc504527dac72ab5a3ce"
-      },
-      "examples/aa/phase7/parts/code/body.cea": {
-        "bytes": 119,
-        "sha256": "1f02b7ec9e97a39c1b5cf57e086d1acc981b9e9ed3bbffdd56b7b09c9d08457f"
-      },
-      "manifest.json": {
-        "bytes": 232,
-        "sha256": "a24018bf34a004f274afc064cc41de1003792ac3802ecf28f9cf7a74c2baa07a"
-      },
-      "docs/releases/0.7.1.md": {
-        "bytes": 5135,
-        "sha256": "0666aa67cc86b0bf38a2bdc680454986769d39c77960bf4a5a7c03e9ae6b57be"
-      },
-      "examples/aa/phase7/v0.7.1/data.cea": {
-        "bytes": 96,
-        "sha256": "fc230dc13842eb68575e82d17784f3d21a9c7bcc58d78212479609bb87a44078"
-      },
-      "examples/aa/phase7/v0.7.1/native.cea": {
-        "bytes": 336,
-        "sha256": "fbdcf19bc4a5d8e5bc42640d910998b4463866cef4f99a9266d56d61339a9ee7"
-      },
-      "examples/aa/phase7/v0.7.1/data.lua": {
-        "bytes": 703,
-        "sha256": "3af92f8a71a3947c5509ff94c3bbe839d866569d0cc6a6cbc02a28300b8b2a6b"
-      },
-      "examples/aa/phase7/v0.7.1/native.lua": {
-        "bytes": 883,
-        "sha256": "ca70c752a7d794dac08c04dacbef226303608cc16d75361eefa58ce0906a279d"
-      },
-      "examples/aa/phase7/v0.7.1/compatibility.ct": {
-        "bytes": 1031,
-        "sha256": "b9d5ccac05161d7790372c543c945e4a4ea2ac635471f40bfa3b9b1393434e82"
-      },
-      "examples/aa/phase7/v0.7.1/parts/schema.cea": {
-        "bytes": 68,
-        "sha256": "2cc7610ae51653f5fc22e98f0ab64b8bb574659a99527c56c89d326813f5055d"
-      },
-      "examples/aa/phase7/v0.7.1/parts/data-enable.cea": {
-        "bytes": 290,
-        "sha256": "dc397cfa0da7bef715be153a83359913aec3d96c84dd2546e31972a86994f7a0"
-      },
-      "examples/aa/phase7/v0.7.1/parts/data-disable.cea": {
-        "bytes": 92,
-        "sha256": "6b2da7b0d1eaef94cf4bd2e3d3b26162356f9538e5c1eb58f3bba54d28c47baf"
-      },
-      "examples/aa/phase7/v0.7.1/assets/payload.bin": {
-        "bytes": 4,
-        "sha256": "9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a806a"
-      },
-      "examples/aa/phase7/v0.7.1/assets/disabled.bin": {
-        "bytes": 4,
-        "sha256": "55e5509f8052998294266ee5b50cb592938191fb5d67f73cac2e60b0276b1bdd"
-      },
-      "examples/dll/bin/ordinary.dll": {
-        "bytes": 109056,
-        "sha256": "d7e71023d1199a67f5756840c5b6eb0959c12cbcacb71a0969065511fafa3719",
-        "imports": [
-          "KERNEL32.dll"
-        ],
-        "exports": [
-          "add",
-          "answer",
-          "buffers",
-          "counter",
-          "crash",
-          "delayed_counter",
-          "echo_f32",
-          "echo_f64",
-          "echo_i16",
-          "echo_i32",
-          "echo_i64",
-          "echo_i8",
-          "echo_u16",
-          "echo_u32",
-          "echo_u64",
-          "echo_u8",
-          "execution_pid",
-          "is_null",
-          "mixed",
-          "sleep_ms",
-          "streams",
-          "sum6",
-          "utf16_length",
-          "utf8_length"
-        ]
-      },
-      "examples/dll/bin/cer-v1.dll": {
-        "bytes": 124416,
-        "sha256": "0246657984eae948966c60ff07ba146c9c6d5d1f0028d5528fa4d1347c6daae5",
-        "imports": [
-          "KERNEL32.dll"
-        ],
-        "exports": [
-          "ce_script_abi_version",
-          "ce_script_main"
-        ]
-      },
-      "examples/dll/bin/cer-v2.dll": {
-        "bytes": 124416,
-        "sha256": "24777de8cb397b6bf58d432b9b84ff831c85916b768d98c4450c3318bf644bf5",
-        "imports": [
-          "KERNEL32.dll"
-        ],
-        "exports": [
-          "ce_script_abi_version",
-          "ce_script_main"
-        ]
-      },
-      "examples/dll/bin/cer-v3.dll": {
-        "bytes": 124416,
-        "sha256": "426b089a72426ce364ef2b28cde42ae57b7d3af0367792be7d243ad7aa106097",
-        "imports": [
-          "KERNEL32.dll"
-        ],
-        "exports": [
-          "ce_script_abi_version",
-          "ce_script_main"
-        ]
-      },
-      "examples/dll/bin/regions.dll": {
-        "bytes": 128000,
-        "sha256": "3482d266a5dbe487e4378671d974757c6c424d09ed0fca1fcdbd9aae0af776ad",
-        "imports": [
-          "KERNEL32.dll"
-        ],
-        "exports": [
-          "ce_script_abi_version",
-          "ce_script_main"
-        ]
-      },
-      "examples/dll/bin/dependency.dll": {
-        "bytes": 103424,
-        "sha256": "ece5a28c3ce79b85148a96185ae904dceeb1fc4dbe4ad989884c8199c948b7df",
-        "imports": [
-          "KERNEL32.dll"
-        ],
-        "exports": [
-          "adjacent_value"
-        ]
-      },
-      "examples/dll/bin/dependent.dll": {
-        "bytes": 103936,
-        "sha256": "2c35acd7cdae57c4f5a1b8c15200c2019f3e8751668cd67c14fc07be6736aca2",
-        "imports": [
-          "dependency.dll",
-          "KERNEL32.dll"
-        ],
-        "exports": [
-          "with_dependency"
-        ]
-      },
-      "examples/dll/bin/aa_fixture.dll": {
-        "bytes": 104448,
-        "sha256": "f0de8ba04578676b66ad05809c848b6de5b3a802807e7ef2bbb085060d7c8517",
-        "imports": [
-          "KERNEL32.dll"
-        ],
-        "exports": [
-          "AaBarrier",
-          "AaExit",
-          "AaIncrement",
-          "AaObserved",
-          "AaStarted",
-          "AaStopA",
-          "AaStopB",
-          "AaValue",
-          "AaWorkerA",
-          "AaWorkerB"
-        ]
-      }
-    }
+  "package_verification": {
+    "original_ci_files": 157,
+    "ci_archive_digest_verified": "sha256:cc94a02c8102ea77da8c04cb26b2222ac043d079203bd46c52f3d756f87b6b0c",
+    "native_runtime_executed_locally": false,
+    "executable_files_preserved": 13
   },
-  "artifacts": [
+  "master_artifacts": [
     {
-      "name": "binaries-lua54",
-      "id": 16614655701,
-      "digest": "sha256:882128f97f70043b85d7113f1d3c1722fe42117dbb6228cf590fd4e864bc0a97",
-      "bytes": 5606754
-    },
-    {
-      "name": "phase7-runtime-lua54",
-      "id": 16614315079,
-      "digest": "sha256:e85950e2e6586e31bce7e52c1d749d16f7ce2a67d7f1e5bac97f16d7e5088fcf",
-      "bytes": 1749
+      "name": "phase4-dll-lua53",
+      "artifact_id": 16626915423,
+      "archive_bytes": 768,
+      "verified_digest": "sha256:d37a050b0cc8a1ec551ede8219db0be0c2855e66e67b759d7529fee442a46947"
     },
     {
       "name": "phase7-runtime-lua53",
-      "id": 16614265624,
-      "digest": "sha256:72bcd9dfa6c56f82355162844f99ff2d24b7027c89e85dc888f60b8435eb5418",
-      "bytes": 1750
-    },
-    {
-      "name": "phase4-dll-lua54",
-      "id": 16614220421,
-      "digest": "sha256:74d2fab1f367e1e8c4bfe807b579cb913a2980e6fbad68bf4c1a8faf08fc2e2c",
-      "bytes": 768
-    },
-    {
-      "name": "phase6-runtime-lua54",
-      "id": 16614095528,
-      "digest": "sha256:e334d2b1d61cfddc0c40718016ea1926961c671e6a750daa34b0a19b78321b2d",
-      "bytes": 820
-    },
-    {
-      "name": "phase5-runtime-lua54",
-      "id": 16614080571,
-      "digest": "sha256:d11ddb1bc6e371454ced526c6520ec3b984a6ec4064ac5f940875d5bc5835689",
-      "bytes": 980
-    },
-    {
-      "name": "phase4-probe-success",
-      "id": 16613995097,
-      "digest": "sha256:e43cbc12ebdf412488c3fbff90af1727bd47a4a1372c5babbf7c0a9d6000a210",
-      "bytes": 519
-    },
-    {
-      "name": "phase4-probe-missing-export",
-      "id": 16613910181,
-      "digest": "sha256:60d49a5a714ed1ddfb4c70464f05743a1cae7eaecffa69c14428348ee561223e",
-      "bytes": 527
-    },
-    {
-      "name": "phase6-runtime-lua53",
-      "id": 16613850744,
-      "digest": "sha256:b3ccf8007044f50dd6b8e1c6160c851b5989796921bcbbb497ec81212fcbfb87",
-      "bytes": 816
-    },
-    {
-      "name": "binaries-lua53",
-      "id": 16613742023,
-      "digest": "sha256:09b68aace9350f11520895e4c9da4f7fa8db66ea845bb0338708b4284593c9d7",
-      "bytes": 5583938
-    },
-    {
-      "name": "phase4-dll-lua53",
-      "id": 16613701943,
-      "digest": "sha256:f238b015a6678099815a383d7426957b512103777e549fdcaf4f45d0242bec31",
-      "bytes": 769
-    },
-    {
-      "name": "phase4-probe-load-failure",
-      "id": 16613632015,
-      "digest": "sha256:10ecc36ee578b272059dcb10fef6938c4690a689a19a5ce7a82f5ea362367ccc",
-      "bytes": 628
-    },
-    {
-      "name": "phase4-probe-timeout",
-      "id": 16613597128,
-      "digest": "sha256:9f78ce23406289fd1e6570f9e4fd93c5f147dfca723f3463258492692ac5a6d6",
-      "bytes": 530
+      "artifact_id": 16626860587,
+      "archive_bytes": 1749,
+      "verified_digest": "sha256:bb2ebb0f0ab12a45c19c8d683d4323ed7d54867c811cd02abefc5287367fa736"
     },
     {
       "name": "cer-windows-x64",
-      "id": 16613569011,
-      "digest": "sha256:aef535b43228c7332c0fa3d3ca78ad5c67fadab13dff68ad1738e6d17ec570d4",
-      "bytes": 9654893
+      "artifact_id": 16626496804,
+      "archive_bytes": 9676608,
+      "verified_digest": "sha256:cc94a02c8102ea77da8c04cb26b2222ac043d079203bd46c52f3d756f87b6b0c"
+    },
+    {
+      "name": "phase4-probe-missing-export",
+      "artifact_id": 16626490339,
+      "archive_bytes": 527,
+      "verified_digest": "sha256:576bd7ba3428a03fd57e81d9673210ba99516a3704faf3df1f4ff45d1a47ff1b"
+    },
+    {
+      "name": "phase4-probe-success",
+      "artifact_id": 16626435969,
+      "archive_bytes": 519,
+      "verified_digest": "sha256:be2d4334a831cc1225e3d1042c71d5106c221735783db9c0441d5f9cfdb72f8c"
     },
     {
       "name": "phase4-package-evidence",
-      "id": 16613534051,
-      "digest": "sha256:026efa2553e9aa3caa327d91de2d88f4387776410ddb0cdb0ea0fefb82197a0f",
-      "bytes": 3913
+      "artifact_id": 16626307298,
+      "archive_bytes": 3920,
+      "verified_digest": "sha256:e6c79e93e51d71421df527dcd3e967a4bc570d29901b601ff8cf4efac1434265"
     },
     {
-      "name": "phase4-probe-target-exit",
-      "id": 16613477656,
-      "digest": "sha256:9d9c7ecc8d4b69eddc23985311372f0d2649a564f9ff4c913b7d67ea2061f49f",
-      "bytes": 499
+      "name": "phase4-probe-timeout",
+      "artifact_id": 16626127489,
+      "archive_bytes": 531,
+      "verified_digest": "sha256:aa8988414a0c7958df45967fc026bad82d928d73b187e260bccf0b11251769e8"
     },
     {
-      "name": "phase4-probe-binaries",
-      "id": 16613233528,
-      "digest": "sha256:efb3e689373426cb937aa7bf34724e7ec4567cd665898174342e12e318886834",
-      "bytes": 731685
+      "name": "phase6-runtime-lua53",
+      "artifact_id": 16626072143,
+      "archive_bytes": 816,
+      "verified_digest": "sha256:6bbea09b5da9d12490199db581fda7037bac29362c44568988ae009307075dc3"
+    },
+    {
+      "name": "phase6-runtime-lua54",
+      "artifact_id": 16626037261,
+      "archive_bytes": 817,
+      "verified_digest": "sha256:e7a23cb045ab23aa1bab515cd96298c33665f16218710b961ebe2f8987418f52"
     },
     {
       "name": "phase5-runtime-lua53",
-      "id": 16612959518,
-      "digest": "sha256:f9023fb13a83e2ecdfa9bbf6ce9191d1fc0a702ea8455a9c79645a64f1ba86c2",
-      "bytes": 981
+      "artifact_id": 16625987181,
+      "archive_bytes": 981,
+      "verified_digest": "sha256:e0c1510daeb99de8ea024cd4257cb07e720b217529c94083e93cded059820b0f"
+    },
+    {
+      "name": "phase4-dll-lua54",
+      "artifact_id": 16625978565,
+      "archive_bytes": 769,
+      "verified_digest": "sha256:80ac2d99fc8f57fac33366205cbb659433ed0a52034f61dad5d38669aa1b4491"
+    },
+    {
+      "name": "phase7-runtime-lua54",
+      "artifact_id": 16625838987,
+      "archive_bytes": 1747,
+      "verified_digest": "sha256:207c447a528c24a72a2efded5428b5dbd137c0b71f467ad3bf7e5dac505ac215"
+    },
+    {
+      "name": "phase4-probe-target-exit",
+      "artifact_id": 16625638946,
+      "archive_bytes": 499,
+      "verified_digest": "sha256:36410aa9b8aa319be7703e3e5621ee7a3f792867f721234ccf534ec9a89dba14"
+    },
+    {
+      "name": "phase5-runtime-lua54",
+      "artifact_id": 16625579913,
+      "archive_bytes": 981,
+      "verified_digest": "sha256:44edb5b7782e50d1aaebeec6355ab7d7a21a2297f273b974a8b8f760f0b38a1a"
+    },
+    {
+      "name": "phase4-probe-load-failure",
+      "artifact_id": 16625518796,
+      "archive_bytes": 628,
+      "verified_digest": "sha256:6874b186c085abc242ca5fd40bfeb0c06be99ed6a121cf766dcb615c8da1e14b"
     }
   ],
-  "history": "0.7.0-validation.json is retained unchanged. This record describes the immutable implementation revision above; later evidence/documentation commits do not relabel that revision.",
-  "local_package_inspection": {
-    "verified": true,
-    "runtime_executed": false,
-    "checked_files": 51,
-    "all_required_fingerprints_match_hosted_evidence": true,
-    "manifest": {
-      "version": "0.7.1",
-      "source_revision": "9938d630a319e7afb7e3b5790d67195ace24a583",
-      "backends": [
-        "lua53",
-        "lua54"
-      ],
-      "controller_architecture": "x64",
-      "run_id": "48966649632",
-      "run_attempt": "1"
+  "scan_comparison": {
+    "run_id": 48984390017,
+    "attempt": 1,
+    "tested_merge_commit": "ebe3ae7cbcb91df2c6d52f1138787880435c4cef",
+    "tested_tree": "da24006729b06698b16bc6aa86f68b6c82464b94",
+    "artifact": {
+      "name": "phase3-benchmarks",
+      "artifact_id": 16622245764,
+      "archive_bytes": 19732,
+      "verified_digest": "sha256:289d94ede5529874e3c98d96963830d93e0e0a889bd96d9cd56960698d8e587c"
+    },
+    "summary": {
+      "elapsed_above_ten_percent": [],
+      "matching_above_ten_percent": [],
+      "baseline_revision": "4cf6246270ce5eccd7f640a8d5cd0abbf2b3ce4e",
+      "current_revision": "ebe3ae7cbcb91df2c6d52f1138787880435c4cef",
+      "github_run_id": "48984390017"
     }
-  }
+  },
+  "publication": {
+    "tag": "v0.7.1",
+    "signing_key_fingerprint": "86D51BCDBC946CF1389969D530479D840D9D562B",
+    "assets": [
+      "cer-0.7.1-windows-x86_64-msvc.zip",
+      "cer-0.7.1-validation.zip",
+      "SHA256SUMS",
+      "SHA256SUMS.asc",
+      "SIGNING-KEY.asc"
+    ],
+    "integrity": "Final asset hashes are in the externally distributed signed SHA256SUMS. The annotated tag records its hash; archives do not embed their own checksums.",
+    "tag_target": "The final signed v0.7.1 tag identifies the merged publication source.",
+    "build_identity": "The distributed manifest.json, release-manifest.json and release-validation.json identify the selected CI source, run, attempt and artifact.",
+    "preserve_committed_documentation": true
+  },
+  "source_scope": "source_commit, source_tree, master_run and acceptance describe this verified implementation build. Later documentation commits and new CI builds retain their own identities and do not inherit this run as their own.",
+  "historical_validation_record": "https://github.com/k-undurkhaan-2/cheat-engine-in-rust/blob/2662b3cf360da0c19b785419369064ce3e4ea023/docs/releases/0.7.1-validation.json"
 }
