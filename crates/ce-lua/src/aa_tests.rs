@@ -140,6 +140,74 @@ fn structure_layout_is_shared_by_lua_checks_and_ct_records() {
     assert!(r.aa_list().unwrap().is_empty());
 }
 #[test]
+fn inline_lua_runs_after_blocks_in_source_order_and_restores_check_mode() {
+    let (mut r, memory) = runtime();
+    let source = r#"[ENABLE]
+{AA comment} luacall(order = order .. 'A'; inline_check = syntaxcheck; local t = {x=';{}//)'}; assert(t.x == ';{}//)'))
+{$lua}
+order = (order or '') .. 'B'
+return "luacall(order = order .. 'C'; return 'ignored assembly')"
+{$asm}
+luacall(order = order .. 'D'; assert(9 // 2 == 4); assert([=[)]=] == ')'); --[[ ) ]] )
+10000:
+db 01
+[DISABLE]
+luacall(stopped = (stopped or 0) + 1)
+"#;
+    r.lua.globals().set("script", source).unwrap();
+    r.execute("syntaxcheck='saved'; assert(autoAssembleCheck(script)); assert(order=='BACD' and inline_check==true and syntaxcheck=='saved')", "check inline order").unwrap();
+    assert_eq!(memory.bytes.lock().unwrap()[0], 0x90);
+    r.execute("order=''; local ok; ok, handle = autoAssemble(script); assert(ok, handle); assert(order=='BACD' and inline_check==false and syntaxcheck=='saved'); assert(autoAssemble(script, false, handle)); assert(stopped==1)", "enable inline order").unwrap();
+    table(&r, source);
+    r.execute("local record=getAddressList().getMemoryRecordByID(1); record.Active=true; record.Active=false; assert(stopped==2)", "inline CT").unwrap();
+    assert_eq!(memory.bytes.lock().unwrap()[0], 0x90);
+}
+
+#[test]
+fn inline_lua_errors_keep_file_and_generated_block_locations() {
+    let (mut r, memory) = runtime();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("part.cea"),
+        "\nluacall(error('inline failure'))",
+    )
+    .unwrap();
+    r.execute("syntaxcheck='saved'", "saved mode").unwrap();
+    let error = r
+        .aa_check_with_origin(
+            "include(part)",
+            SourceOrigin::table(dir.path().join("table.ct"), 7),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("part.cea:2:") && error.contains("included from") && error.contains("CT 7"),
+        "{error}"
+    );
+    assert_eq!(
+        r.lua.globals().get::<String>("syntaxcheck").unwrap(),
+        "saved"
+    );
+    let error = r
+        .aa_check("{$lua}\nreturn \"luacall(error('generated failure'))\"\n{$asm}")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("AA 2:") && error.contains("generated failure"),
+        "{error}"
+    );
+    r.execute(r#"
+        assert(not autoAssembleCheck('luacall(error("failure"))'))
+        assert(syntaxcheck == 'saved')
+        local nested = [=[luacall(assert(autoAssembleCheck("10000:\ndb 01")); assert(syntaxcheck==true))]=]
+        assert(autoAssembleCheck(nested))
+        assert(syntaxcheck == 'saved')
+    "#, "inline nested checks").unwrap();
+    assert_eq!(memory.bytes.lock().unwrap()[0], 0x90);
+    assert!(r.aa_list().unwrap().is_empty());
+}
+
+#[test]
 fn mixed_blocks_return_assembly_and_restore_syntaxcheck_after_errors() {
     let (mut r, memory) = runtime();
     r.execute(

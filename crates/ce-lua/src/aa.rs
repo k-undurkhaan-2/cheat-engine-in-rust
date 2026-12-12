@@ -130,6 +130,31 @@ fn expand(
         if lua_mode {
             flush(&mut block, first, &mut expansion)?;
         }
+        // CE expands every Lua block first, then processes inline calls in source order.
+        let mut output = String::new();
+        for (index, line) in expansion.text.lines().enumerate() {
+            match ce_aa::inline_lua(line, index + 1)
+                .map_err(|e| lua_error(expansion.diagnostic(e)))?
+            {
+                Some(code) => {
+                    let location = document.location(expansion.origins[index]);
+                    lua.load(code)
+                        .set_name(format!(
+                            "AA luacall at {}:{}",
+                            location.origin, location.line
+                        ))
+                        .exec()
+                        .map_err(|e| {
+                            lua_error(
+                                expansion.diagnostic(Diagnostic::new(index + 1, e.to_string())),
+                            )
+                        })?;
+                }
+                None => output.push_str(line),
+            }
+            output.push('\n');
+        }
+        expansion.text = output;
         Ok(expansion)
     })();
     // Restore even after a Lua error. Checks intentionally execute Lua and are not side-effect-free.

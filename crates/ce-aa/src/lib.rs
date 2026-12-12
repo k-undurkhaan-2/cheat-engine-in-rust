@@ -1,5 +1,7 @@
 mod backend;
 mod engine;
+mod inline;
+pub use inline::inline_lua;
 mod planner;
 mod relocate;
 mod source;

@@ -206,3 +206,19 @@ This declares `Packet.Tag = 0`, `Packet.Count = 1`, `Packet.Values = 5` and
 terminator is also accepted. Use `alloc(packet_data,Packet_size)` separately
 when storage is needed. Existing registered symbols are never replaced by
 structure aliases; duplicate fields and size arithmetic overflow are errors.
+
+## Inline Lua calls (0.7.1)
+
+`luacall(code)` executes one line of Lua and discards its return values. Nested
+calls, tables, escaped strings, long strings and Lua comments retain their Lua
+meaning. Close the directive before a `--` line comment. For example:
+
+```text
+luacall(local t = {value = ')'}; print(t.value))
+```
+
+All `{$lua}` blocks expand first, then inline calls run in source order through
+the same CLI, Lua and CT coordinator. Both kinds of Lua execute during checks
+with `syntaxcheck = true`; the previous global value is restored on success,
+failure and nested checks. Errors point to the originating file/include chain
+or the Lua block that generated the call. Lua side effects are not rolled back.

@@ -368,6 +368,11 @@ impl Lexer {
                 if c == q {
                     quote = None;
                 }
+            } else if c == '(' && visible.trim().eq_ignore_ascii_case("luacall") {
+                // Lua owns every remaining character, including braces, quotes and comments.
+                visible.push(c);
+                visible.extend(chars);
+                return SourceLine::Asm(visible);
             } else if c == ';' || (c == '/' && chars.peek() == Some(&'/')) {
                 break;
             } else if c == '{' && chars.peek() != Some(&'$') {

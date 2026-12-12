@@ -29,6 +29,7 @@ CMake >= 3.31; runtime execution requires no compiler or external assembler.
 | Numeric forms | Hexadecimal default, `$`/`0x` hex, `#`/`(int)` decimal, `(float)`/`(double)` bit representations |
 | Instructions | Intel x86/x64 integer arithmetic, stack operations, branches/calls, x87, SSE/SSE2 |
 | `{$lua}`, `{$asm}` | Lua execution and returned assembly text through the Lua coordinator |
+| `luacall(code)` | Single-line Lua statement, nested parentheses, escaped strings and Lua comments; ignores returns. All Lua blocks expand first, then inline calls run in source order, including during checks with `syntaxcheck` restored afterwards. |
 
 Branches use stable near forms unless explicitly short. No far-branch expansion
 is allowed to enlarge an existing patch. `loop`/`jcxz` family retains its native
