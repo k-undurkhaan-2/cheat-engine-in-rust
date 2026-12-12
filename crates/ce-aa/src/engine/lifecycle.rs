@@ -184,10 +184,11 @@ impl Engine {
             patch.expected[offset..offset + length].copy_from_slice(&segment.expected);
             patch.modified = patch.expected != patch.before;
             patch.flush_required |= segment.flush_required;
-            for (i, (&before, &after)) in expected.iter().zip(&segment.expected).enumerate() {
-                if result.is_ok() || before != after {
-                    record.cleanup_bytes[index][offset + i] = after;
-                }
+            // Completed stop writes persist. A failed partial write keeps its
+            // original recovery bytes, restored only after every thread stops.
+            if result.is_ok() {
+                record.cleanup_bytes[index][offset..offset + length]
+                    .copy_from_slice(&segment.expected);
             }
             result?;
             start = end;
