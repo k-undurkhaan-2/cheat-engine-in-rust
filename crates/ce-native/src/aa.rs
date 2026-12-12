@@ -97,8 +97,10 @@ impl AaExecutor for NativeAaExecutor {
                     .flat_map(u16::to_le_bytes)
                     .collect();
                 if path_bytes[..path_bytes.len() - 2]
-                    .chunks_exact(2)
-                    .any(|b| b == [0, 0])
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .any(|b| *b == [0, 0])
                 {
                     return Err(invalid("library path contains NUL"));
                 }
