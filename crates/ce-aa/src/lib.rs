@@ -1,5 +1,10 @@
 mod backend;
 mod engine;
+mod execution;
+pub use execution::{
+    AaExecutor, ExecutionInfo, ExecutionKind, ExecutionProgress, ExecutionSource, ExecutionState,
+    ExportSymbol, LibraryInfo, UnsupportedExecutor, library_argument,
+};
 mod inline;
 pub use inline::inline_lua;
 mod planner;
@@ -16,6 +21,8 @@ pub use source::{
 pub use syntax::section;
 #[cfg(test)]
 mod binary_tests;
+#[cfg(test)]
+mod execution_tests;
 #[cfg(test)]
 mod phase7_tests;
 #[cfg(test)]

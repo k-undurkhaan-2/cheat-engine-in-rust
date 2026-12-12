@@ -1,4 +1,6 @@
+mod aa;
 mod abi;
+pub use aa::NativeAaExecutor;
 mod channel;
 mod compiler;
 mod dll;

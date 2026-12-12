@@ -241,3 +241,44 @@ limits also apply. Checks read dependencies but do not apply their patches.
 Binary writes use the same conflict checks, protection changes and recovery
 journals as assembly writes, including partial-write failure recovery. Overlap
 with another binary or assembly write is an error.
+
+## Tracked library loading (0.7.1)
+
+`loadlibrary(path)` requires a native x64 target. A missing extension becomes
+`.dll`; paths otherwise follow the same literal containing-file/CT/session
+directory rules as includes and binary assets. After all Lua blocks expand,
+inline Lua calls and library loads run in their source order before assembly
+planning. Checks really load DLLs and run Lua, while AA patch writes remain
+unapplied. A successfully loaded DLL remains in the target even if planning
+later fails, a script is disabled, or the session closes.
+
+The native backend requests thread rights lazily, checks the actual process
+handle's creation identity, resolves the loader in the target, and confirms the
+full module base through module enumeration. It never treats a DWORD thread
+exit code as an x64 module pointer. A repeated canonical path reuses its loaded
+module. Exports are available inside AA as `module.dll.Export`,
+`"module.dll".Export`, or a unique short name; registered user symbols retain
+precedence.
+
+Every native operation has an ID, target identity, source location, activation
+association, state, result and error. A cancelled or timed-out wait leaves the
+loader handle and its parameter allocation alive for a later wait. Session
+cleanup retains the session while an operation still owns resources.
+
+```text
+aa executions
+aa wait 1 --timeout-ms 30000
+aa libraries
+```
+
+Explicit waits default to 30 seconds; `--timeout-ms 0` waits indefinitely and
+Ctrl+C ends only the wait. The Rust methods are `aa_executions`, `aa_wait` and
+`aa_libraries`; Lua exposes `cer.aaExecutions()`, `cer.aaWait(id[,timeoutMs])`
+and `cer.aaLibraries()`. Existing `autoAssemble`/`autoAssembleCheck` tuples
+and `aa list` JSON remain compatible. Successful CLI checks also include
+`library_executions` for operations created during that check.
+
+Rust hosts may supply a mock or custom `AaExecutor` through
+`Engine::with_executor` and `LuaRuntime::with_aa_executor`. The original
+constructors remain available; the Lua runtime's default native backend opens
+no execution handle until a native operation is requested.

@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 ce-core.workspace = true
+ce-aa.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true

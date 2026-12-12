@@ -130,6 +130,85 @@ db 64
 }
 
 #[test]
+fn library_checks_inline_order_ct_and_failures_share_the_executor() {
+    struct Backend {
+        calls: Mutex<Vec<ce_aa::ExecutionInfo>>,
+        symbols: Symbols,
+    }
+    impl ce_aa::AaExecutor for Backend {
+        fn start(&self, request: &ce_aa::ExecutionInfo) -> Result<ce_aa::ExecutionProgress> {
+            assert_eq!(
+                self.symbols.read().unwrap().get("before_library"),
+                Some(&17)
+            );
+            assert_eq!(
+                request.path.as_ref().unwrap().file_name().unwrap(),
+                "fixture.dll"
+            );
+            let mut calls = self.calls.lock().unwrap();
+            let reused = !calls.is_empty();
+            calls.push(request.clone());
+            Ok(ce_aa::ExecutionProgress::Completed {
+                exit_code: Some(0x8000_0000),
+                library: Some(ce_aa::LibraryInfo {
+                    target: request.target,
+                    path: request.path.clone().unwrap(),
+                    base: 0x1_8000_0000,
+                    reused,
+                }),
+            })
+        }
+        fn poll(&self, _: u64, _: ProcessIdentity) -> Result<ce_aa::ExecutionProgress> {
+            unreachable!()
+        }
+        fn exports(&self, _: ProcessIdentity) -> Result<Vec<ce_aa::ExportSymbol>> {
+            Ok(vec![ce_aa::ExportSymbol {
+                module: "fixture.dll".into(),
+                name: "Sample".into(),
+                address: 0x10040,
+            }])
+        }
+        fn forget_exited(&self, _: ProcessIdentity) {}
+    }
+    let (_, memory) = runtime();
+    let context = ScriptContext::new(memory.clone());
+    let backend = Arc::new(Backend {
+        calls: Mutex::default(),
+        symbols: context.symbols.clone(),
+    });
+    let mut r = LuaRuntime::with_aa_executor(context, backend.clone()).unwrap();
+    let script = r#"[ENABLE]
+[32-BIT]
+loadlibrary(missing)
+luacall(error('inactive'))
+[/32-BIT]
+define(fixture,never_expand_this_filename)
+luacall(registerSymbol('before_library',17))
+loadlibrary(fixture)
+luacall(assert(cer.aaLibraries()[1].base == 0x180000000); checked = syntaxcheck)
+10000:
+dq "fixture.dll".Sample
+[DISABLE]
+loadlibrary(fixture)
+"#;
+    r.lua.globals().set("script", script).unwrap();
+    r.execute("syntaxcheck='saved'; assert(autoAssembleCheck(script)); assert(checked==true and syntaxcheck=='saved'); assert(#cer.aaExecutions()==1); assert(cer.aaWait(cer.aaExecutions()[1].id).state=='completed')", "library check").unwrap();
+    assert_eq!(&memory.bytes.lock().unwrap()[..8], &[0x90; 8]);
+    table(&r, script);
+    r.execute("local record=getAddressList().getMemoryRecordByID(1); record.Active=true; assert(readQword(0x10000)==0x10040 and not checked); record.Active=false; assert(#cer.aaLibraries()==1)", "library CT").unwrap();
+    assert_eq!(&memory.bytes.lock().unwrap()[..8], &[0x90; 8]);
+    assert_eq!(backend.calls.lock().unwrap().len(), 3);
+    assert!(r.aa_enable("loadlibrary(fixture)\ninvalid_opcode").is_err());
+    assert_eq!(r.aa_libraries().unwrap().len(), 1);
+    assert_eq!(r.aa_executions().unwrap().len(), 4);
+    assert!(r.aa_list().unwrap().is_empty());
+    assert_eq!(
+        r.lua.globals().get::<String>("syntaxcheck").unwrap(),
+        "saved"
+    );
+}
+
+#[test]
 fn structure_layout_is_shared_by_lua_checks_and_ct_records() {
     let (mut r, _) = runtime();
     let script = "[ENABLE]\nstruct Item\nCount: dd ?\nPointer: dq ?\nendstruct\nalloc(layout_data,Item_size)\nregistersymbol(layout_data)\nlayout_data:\ndd Item_size\ndq Item.Pointer\n[DISABLE]\nunregistersymbol(layout_data)\ndealloc(layout_data)";

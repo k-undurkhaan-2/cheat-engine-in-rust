@@ -16,11 +16,12 @@ pub(crate) struct Coordinator {
     working_directory: PathBuf,
 }
 impl Coordinator {
-    fn new(context: &ScriptContext) -> Result<Self> {
+    fn new(context: &ScriptContext, executor: Arc<dyn ce_aa::AaExecutor>) -> Result<Self> {
         Ok(Self {
-            engine: Arc::new(Mutex::new(Engine::new(
+            engine: Arc::new(Mutex::new(Engine::with_executor(
                 context.memory.clone(),
                 context.symbols.clone(),
+                executor,
             ))),
             records: Arc::default(),
             busy: Arc::default(),
@@ -62,9 +63,11 @@ fn coordinator(lua: &Lua) -> mlua::Result<Coordinator> {
 }
 fn expand(
     lua: &Lua,
+    context: &ScriptContext,
     document: Arc<SourceDocument>,
     enable: bool,
     syntaxcheck: bool,
+    activation: Option<ActivationHandle>,
 ) -> Result<Expansion> {
     let selected = ce_aa::section(&document.text, enable)
         .map_err(|e| Error::Script(document.diagnostic(e).to_string()))?;
@@ -104,6 +107,9 @@ fn expand(
                 Value::Nil => (),
                 Value::String(text) => {
                     let text = text.to_str()?;
+                    if out.text.len().saturating_add(text.len()).saturating_add(1) > 1024 * 1024 {
+                        return Err(lua_error("expanded script exceeds 1 MiB"));
+                    }
                     for line in text.lines() {
                         out.text.push_str(line);
                         out.text.push('\n');
@@ -163,7 +169,38 @@ fn expand(
                             )
                         })?;
                 }
-                None => output.push_str(line),
+                None => {
+                    if let Some(path) = ce_aa::library_argument(line, index + 1)
+                        .map_err(|e| lua_error(expansion.diagnostic(e)))?
+                    {
+                        let origin_line = expansion.origins[index];
+                        let path = document
+                            .resolve_path(origin_line, &path, Some("dll"))
+                            .map_err(lua_error)?;
+                        let state = coordinator(lua)?;
+                        state
+                            .engine
+                            .lock()
+                            .map_err(|_| lua_error("AA lock"))?
+                            .load_library(
+                                path,
+                                ce_aa::ExecutionSource {
+                                    source: document.original.clone(),
+                                    location: document.location(origin_line),
+                                },
+                                activation,
+                                &context.cancel,
+                            )
+                            .map_err(|e| {
+                                lua_error(expansion.diagnostic(Diagnostic {
+                                    line: index + 1,
+                                    ..e
+                                }))
+                            })?;
+                    } else {
+                        output.push_str(line);
+                    }
+                }
             }
             output.push('\n');
         }
@@ -198,18 +235,41 @@ fn enable_with_origin(
         )
         .map_err(|e| Error::Script(e.to_string()))?,
     );
-    let expanded = expand(lua, document.clone(), true, false)?;
     let handle = state
         .engine
         .lock()
         .map_err(|_| invalid("AA lock"))?
-        .enable_prepared(source, &expanded.prepared(), &context.cancel)
-        .map_err(|e| expanded.diagnostic(e))?;
+        .reserve(source)
+        .map_err(|e| Error::Script(e.to_string()))?;
     state
         .documents
         .lock()
         .map_err(|_| invalid("AA documents lock"))?
-        .insert(handle.id, document);
+        .insert(handle.id, document.clone());
+    let result = expand(lua, context, document, true, false, Some(handle)).and_then(|expanded| {
+        state
+            .engine
+            .lock()
+            .map_err(|_| invalid("AA lock"))?
+            .enable_reserved(handle, &expanded.prepared(), &context.cancel)
+            .map_err(|e| expanded.diagnostic(e))
+    });
+    if let Err(error) = result {
+        let mut engine = state.engine.lock().map_err(|_| invalid("AA lock"))?;
+        if engine.source(handle).ok().flatten().is_some() {
+            engine
+                .abort_preparation(handle)
+                .map_err(|cleanup| Error::Script(format!("{error}; cleanup: {cleanup}")))?;
+        }
+        if engine.source(handle).ok().flatten().is_none() {
+            state
+                .documents
+                .lock()
+                .map_err(|_| invalid("AA documents lock"))?
+                .remove(&handle.id);
+        }
+        return Err(error);
+    }
     Ok(handle)
 }
 fn disable(lua: &Lua, context: &ScriptContext, handle: ActivationHandle) -> Result<()> {
@@ -240,7 +300,7 @@ fn disable(lua: &Lua, context: &ScriptContext, handle: ActivationHandle) -> Resu
                 .cloned()
                 .ok_or_else(|| invalid("AA source snapshot unavailable"))?;
             if document.has_disable_section() {
-                Some(expand(lua, document, false, false)?)
+                Some(expand(lua, context, document, false, false, Some(handle))?)
             } else {
                 None
             }
@@ -390,8 +450,53 @@ pub(crate) fn before_edit(
     }
     Ok(())
 }
-pub(crate) fn register(lua: &Lua, context: ScriptContext) -> mlua::Result<()> {
-    lua.set_app_data(Coordinator::new(&context).map_err(lua_error)?);
+pub(crate) fn register(
+    lua: &Lua,
+    context: ScriptContext,
+    executor: Arc<dyn ce_aa::AaExecutor>,
+) -> mlua::Result<()> {
+    lua.set_app_data(Coordinator::new(&context, executor).map_err(lua_error)?);
+    let cer: mlua::Table = lua.globals().get("cer")?;
+    cer.set(
+        "aaExecutions",
+        lua.create_function(|lua, ()| {
+            let state = coordinator(lua)?;
+            let records = state
+                .engine
+                .lock()
+                .map_err(|_| lua_error("AA lock"))?
+                .aa_executions()
+                .map_err(lua_error)?;
+            snapshots::to_lua(lua, records)
+        })?,
+    )?;
+    cer.set(
+        "aaLibraries",
+        lua.create_function(|lua, ()| {
+            let state = coordinator(lua)?;
+            let records = state
+                .engine
+                .lock()
+                .map_err(|_| lua_error("AA lock"))?
+                .aa_libraries()
+                .map_err(lua_error)?;
+            snapshots::to_lua(lua, records)
+        })?,
+    )?;
+    let waiting = context.clone();
+    cer.set(
+        "aaWait",
+        lua.create_function(move |lua, (id, timeout): (u64, Option<u64>)| {
+            let state = coordinator(lua)?;
+            let record = state
+                .engine
+                .lock()
+                .map_err(|_| lua_error("AA lock"))?
+                .aa_wait(id, timeout, &waiting.cancel)
+                .map_err(lua_error)?;
+            snapshots::to_lua(lua, record)
+        })?,
+    )?;
     let ctx = context.clone();
     lua.globals().set("autoAssemble", lua.create_function(move |lua, (text, targetself, info): (String, Option<bool>, Option<mlua::AnyUserData>)| {
         if targetself.unwrap_or(false) { return Ok((false, Value::String(lua.create_string("targetself=true is unsupported")?))); }
@@ -459,7 +564,14 @@ fn check_with_origin(
             .map_err(|e| Error::Script(e.to_string()))?,
         ),
     };
-    let expanded = expand(lua, document, enabling, true)?;
+    let expanded = expand(
+        lua,
+        context,
+        document,
+        enabling,
+        true,
+        active.as_ref().map(|a| a.handle),
+    )?;
     let mut engine = state.engine.lock().map_err(|_| invalid("AA lock"))?;
     if let Some(active) = active {
         return engine
@@ -476,6 +588,33 @@ fn check_with_origin(
         .map_err(|e| expanded.diagnostic(e))
 }
 impl LuaRuntime {
+    pub fn aa_executions(&self) -> Result<Vec<ce_aa::ExecutionInfo>> {
+        coordinator(&self.lua)
+            .map_err(|e| Error::Script(e.to_string()))?
+            .engine
+            .lock()
+            .map_err(|_| invalid("AA lock"))?
+            .aa_executions()
+            .map_err(|e| Error::Script(e.to_string()))
+    }
+    pub fn aa_libraries(&self) -> Result<Vec<ce_aa::LibraryInfo>> {
+        coordinator(&self.lua)
+            .map_err(|e| Error::Script(e.to_string()))?
+            .engine
+            .lock()
+            .map_err(|_| invalid("AA lock"))?
+            .aa_libraries()
+            .map_err(|e| Error::Script(e.to_string()))
+    }
+    pub fn aa_wait(&mut self, id: u64, timeout_ms: Option<u64>) -> Result<ce_aa::ExecutionInfo> {
+        coordinator(&self.lua)
+            .map_err(|e| Error::Script(e.to_string()))?
+            .engine
+            .lock()
+            .map_err(|_| invalid("AA lock"))?
+            .aa_wait(id, timeout_ms, &self.context.cancel)
+            .map_err(|e| Error::Script(e.to_string()))
+    }
     pub fn aa_enable_with_origin(
         &mut self,
         source: &str,

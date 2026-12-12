@@ -53,6 +53,12 @@ pub struct LuaRuntime {
 }
 impl LuaRuntime {
     pub fn new(context: ScriptContext) -> Result<Self> {
+        Self::with_aa_executor(context, Arc::new(ce_native::NativeAaExecutor::default()))
+    }
+    pub fn with_aa_executor(
+        context: ScriptContext,
+        executor: Arc<dyn ce_aa::AaExecutor>,
+    ) -> Result<Self> {
         let runtime = Self {
             scans: Arc::default(),
             lua: Lua::new(),
@@ -60,17 +66,17 @@ impl LuaRuntime {
             timers: Arc::default(),
         };
         runtime
-            .register()
+            .register(executor)
             .map_err(|e| Error::Script(e.to_string()))?;
         Ok(runtime)
     }
-    fn register(&self) -> mlua::Result<()> {
+    fn register(&self, executor: Arc<dyn ce_aa::AaExecutor>) -> mlua::Result<()> {
         let lua = &self.lua;
         snapshots::register(lua, self.context.clone())?;
         scans::register(lua, self.context.clone(), self.scans.clone())?;
         pointers::register(lua, self.context.clone())?;
         table_api::register(lua, self.context.clone())?;
-        aa::register(lua, self.context.clone())?;
+        aa::register(lua, self.context.clone(), executor)?;
         let cer: mlua::Table = lua.globals().get("cer")?;
         cer.set(
             "runtime",

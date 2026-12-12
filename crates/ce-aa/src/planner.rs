@@ -28,6 +28,7 @@ pub(crate) struct Plan {
     pub global_remove: BTreeSet<String>,
 }
 pub(crate) struct Resources<'a> {
+    pub exports: crate::execution::ExportNamespace,
     pub private: &'a mut Vec<Allocation>,
     pub globals: &'a BTreeMap<String, Allocation>,
     pub created: &'a mut Vec<Allocation>,
@@ -111,7 +112,15 @@ fn eval(
     if let Ok(value) = number(&text, false, line) {
         return Ok(value);
     }
-    let text = text.replace('$', "0x");
+    let text = tokens(&text)
+        .into_iter()
+        .map(|token| {
+            symbols
+                .get(&token.replace('"', "").to_ascii_lowercase())
+                .map_or_else(|| token.to_owned(), |value| format!("0x{value:X}"))
+        })
+        .collect::<String>()
+        .replace('$', "0x");
     let shared = Arc::new(RwLock::new(symbols.clone()));
     AddressExpr::new(text)
         .resolve(memory, &shared)
@@ -136,7 +145,7 @@ fn assembly_text(text: &str, symbols: &BTreeMap<String, u64>, line: usize) -> Aa
             ) {
                 instruction = false;
             }
-        } else if let Some(value) = symbols.get(lower.trim_matches('"')) {
+        } else if let Some(value) = symbols.get(&lower.replace('"', "")) {
             out.push_str(&format!("0x{value:X}"));
         } else if lower.starts_with('\'') && lower.ends_with('\'') {
             let bytes = &token.as_bytes()[1..token.len() - 1];
@@ -191,7 +200,9 @@ fn data_bytes(
     }
     let mut out = Vec::new();
     for value in elements {
-        if value.starts_with('\'') || value.starts_with('"') {
+        if (value.starts_with('\'') && value.ends_with('\''))
+            || (value.starts_with('"') && value.ends_with('"'))
+        {
             if width != 1 {
                 return Err(diag(line, "string data is supported by db only"));
             }
@@ -218,10 +229,14 @@ pub(crate) fn prepare(
         private: allocations,
         globals,
         created,
+        exports,
     } = resources;
     let filtered = crate::filter_architecture(&source.text, memory.pointer_width())?;
     let parsed = parse(&filtered)?;
     let mut symbols = external.clone();
+    for (name, address) in &exports.symbols {
+        symbols.entry(name.clone()).or_insert(*address);
+    }
     symbols.extend(seed.clone());
     for module in memory.modules().map_err(|e| diag(1, e))? {
         symbols
@@ -264,6 +279,16 @@ pub(crate) fn prepare(
         };
         for expression in expressions {
             for token in tokens(expression) {
+                let key = token.replace('"', "").to_ascii_lowercase();
+                if exports.ambiguous.contains(&key)
+                    && !external.contains_key(&key)
+                    && !seed.contains_key(&key)
+                {
+                    return Err(diag(
+                        line.number,
+                        format!("ambiguous module export: {token}; use module.dll.Export"),
+                    ));
+                }
                 if parsed.ambiguous.contains(&token.to_ascii_lowercase()) {
                     return Err(diag(
                         line.number,

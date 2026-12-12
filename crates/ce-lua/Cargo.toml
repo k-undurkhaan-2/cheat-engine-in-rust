@@ -12,6 +12,7 @@ lua54 = ["mlua/lua54"]
 [dependencies]
 ce-core.workspace = true
 ce-aa.workspace = true
+ce-native.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 mlua = { version = "0.12", features = ["vendored", "send"] }

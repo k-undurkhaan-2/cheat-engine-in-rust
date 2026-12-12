@@ -324,6 +324,15 @@ pub(crate) fn tokens(text: &str) -> Vec<&str> {
                     break;
                 }
             }
+            if c == '"' && text.as_bytes().get(cursor) == Some(&b'.') {
+                cursor += 1;
+                while cursor < text.len()
+                    && (text.as_bytes()[cursor].is_ascii_alphanumeric()
+                        || matches!(text.as_bytes()[cursor], b'_' | b'.'))
+                {
+                    cursor += 1;
+                }
+            }
         } else if c.is_ascii_alphanumeric() || matches!(c, '_' | '#' | '$') {
             while cursor < text.len() {
                 let n = text.as_bytes()[cursor];

@@ -1,4 +1,6 @@
+use crate::execution::{ExecutionLog, ExportNamespace};
 use crate::{PreparedScript, planner::*, syntax::AaResult};
+mod execution;
 use ce_core::*;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -79,9 +81,17 @@ pub struct Engine {
     active: BTreeMap<u64, Activation>,
     retired: BTreeSet<u64>,
     globals: BTreeMap<String, GlobalAllocationInfo>,
+    executions: ExecutionLog,
 }
 impl Engine {
     pub fn new(memory: Arc<dyn MemoryAccess>, symbols: Symbols) -> Self {
+        Self::with_executor(memory, symbols, Arc::new(crate::UnsupportedExecutor))
+    }
+    pub fn with_executor(
+        memory: Arc<dyn MemoryAccess>,
+        symbols: Symbols,
+        executor: Arc<dyn crate::AaExecutor>,
+    ) -> Self {
         Self {
             memory,
             symbols,
@@ -89,6 +99,7 @@ impl Engine {
             active: BTreeMap::new(),
             retired: BTreeSet::new(),
             globals: BTreeMap::new(),
+            executions: ExecutionLog::new(executor),
         }
     }
     pub fn list(&self) -> Vec<ActivationInfo> {
@@ -120,6 +131,15 @@ impl Engine {
     }
     /// Release only after every activation/recovery journal has been withdrawn.
     pub fn clear_globals(&mut self) -> AaResult<()> {
+        let pending = self.active_executions(false)?;
+        if !pending.is_empty() {
+            return Err(diag(
+                1,
+                format!(
+                    "native AA operations still own resources; wait for executions {pending:?} before cleanup"
+                ),
+            ));
+        }
         if !self.active.is_empty() {
             return Err(diag(
                 1,
@@ -288,6 +308,7 @@ impl Engine {
                 private: &mut allocations,
                 globals: &globals,
                 created: &mut created,
+                exports: self.export_namespace()?,
             },
             true,
             cancel,
@@ -302,8 +323,13 @@ impl Engine {
         disabling: bool,
         cancel: &Cancellation,
     ) -> AaResult<Option<ActivationHandle>> {
+        let handle = self.reserve(source)?;
+        self.finish_reserved(handle, expanded, check, disabling, cancel)
+    }
+    /// Reserve an activation identity before preprocessing can start native operations.
+    pub fn reserve(&mut self, source: &str) -> AaResult<ActivationHandle> {
         let handle = self.handle(next_id());
-        let mut record = Activation {
+        let record = Activation {
             info: ActivationInfo {
                 handle,
                 target: self.identity()?,
@@ -321,6 +347,34 @@ impl Engine {
             global_publish: BTreeMap::new(),
             global_remove: BTreeSet::new(),
         };
+        self.active.insert(handle.id, record);
+        Ok(handle)
+    }
+    pub fn enable_reserved(
+        &mut self,
+        handle: ActivationHandle,
+        expanded: &PreparedScript,
+        cancel: &Cancellation,
+    ) -> AaResult<ActivationHandle> {
+        self.finish_reserved(handle, expanded, false, false, cancel)
+            .map(|h| h.expect("enable publishes an activation"))
+    }
+    pub fn abort_preparation(&mut self, handle: ActivationHandle) -> AaResult<()> {
+        self.recover(handle)
+    }
+    fn finish_reserved(
+        &mut self,
+        handle: ActivationHandle,
+        expanded: &PreparedScript,
+        check: bool,
+        disabling: bool,
+        cancel: &Cancellation,
+    ) -> AaResult<Option<ActivationHandle>> {
+        self.validate_handle(handle)?;
+        let mut record = self
+            .active
+            .remove(&handle.id)
+            .ok_or_else(|| diag(1, "activation is already disabled"))?;
         let result = (|| {
             let symbols = self.symbols.read().map_err(|e| diag(1, e))?.clone();
             let globals = self.global_snapshot()?;
@@ -333,6 +387,7 @@ impl Engine {
                     private: &mut record.info.allocations,
                     globals: &globals,
                     created: &mut record.new_globals,
+                    exports: self.export_namespace()?,
                 },
                 disabling,
                 cancel,
@@ -532,6 +587,7 @@ impl Engine {
                         private: &mut record.info.allocations,
                         globals: &globals,
                         created: &mut record.new_globals,
+                        exports: self.export_namespace()?,
                     },
                     true,
                     cancel,

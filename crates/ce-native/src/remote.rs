@@ -58,6 +58,45 @@ pub struct Remote {
     pub threads_completed: usize,
 }
 impl Remote {
+    pub(crate) fn identity(&self) -> Result<ce_core::ProcessIdentity> {
+        let mut created = windows_sys::Win32::Foundation::FILETIME::default();
+        let mut exited = windows_sys::Win32::Foundation::FILETIME::default();
+        let mut kernel = windows_sys::Win32::Foundation::FILETIME::default();
+        let mut user = windows_sys::Win32::Foundation::FILETIME::default();
+        if unsafe {
+            GetProcessTimes(
+                self.process.0,
+                &mut created,
+                &mut exited,
+                &mut kernel,
+                &mut user,
+            )
+        } == 0
+        {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        Ok(ce_core::ProcessIdentity {
+            pid: self.pid,
+            created: ((created.dwHighDateTime as u64) << 32) | created.dwLowDateTime as u64,
+        })
+    }
+    pub(crate) fn named_exports(&self, module: &Module) -> Result<Vec<(String, u64)>> {
+        let names = export_names(module, &|address, length| self.read(address, length))?;
+        let mut modules = self.modules()?;
+        modules.retain(|item| {
+            item.base == module.base || !item.name.eq_ignore_ascii_case(&module.name)
+        });
+        let mut result = Vec::new();
+        for name in names {
+            // A forwarder whose destination is not loaded is not a callable export.
+            if let Ok(address) = resolve(&modules, &module.name, &name, 0, &|address, length| {
+                self.read(address, length)
+            }) {
+                result.push((name, address));
+            }
+        }
+        Ok(result)
+    }
     pub(crate) fn transfer_allocation(&mut self, address: u64) {
         self.allocations.retain(|a| *a != address);
     }
@@ -316,6 +355,71 @@ fn u32_at(bytes: &[u8], offset: usize) -> u32 {
     u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
 }
 
+fn export_names(
+    module: &Module,
+    read: &impl Fn(u64, usize) -> Result<Vec<u8>>,
+) -> Result<Vec<String>> {
+    let bytes = |rva: u32, length: usize| -> Result<Vec<u8>> {
+        if (rva as u64)
+            .checked_add(length as u64)
+            .is_none_or(|end| end > module.size as u64)
+        {
+            return Err(invalid("export RVA outside target module"));
+        }
+        let address = module
+            .base
+            .checked_add(rva as u64)
+            .ok_or_else(|| invalid("export address overflow"))?;
+        let data = read(address, length)?;
+        if data.len() != length {
+            return Err(invalid("short export read"));
+        }
+        Ok(data)
+    };
+    let dos = bytes(0, 64)?;
+    if &dos[..2] != b"MZ" {
+        return Err(invalid("target module has invalid DOS header"));
+    }
+    let pe = bytes(u32_at(&dos, 60), 144)?;
+    if &pe[..4] != b"PE\0\0"
+        || u16_at(&pe, 4) != 0x8664
+        || u16_at(&pe, 24) != 0x20b
+        || u16_at(&pe, 20) < 120
+    {
+        return Err(invalid("target module has invalid x64 export header"));
+    }
+    if u32_at(&pe, 132) == 0 || u32_at(&pe, 136) == 0 {
+        return Ok(Vec::new());
+    }
+    let rva = u32_at(&pe, 136);
+    let size = u32_at(&pe, 140);
+    if size < 40 || (rva as u64) + (size as u64) > module.size as u64 {
+        return Err(invalid("export directory bounds"));
+    }
+    let directory = bytes(rva, 40)?;
+    let count = u32_at(&directory, 24) as usize;
+    if count > 1_000_000 {
+        return Err(invalid("invalid export count"));
+    }
+    let table = bytes(u32_at(&directory, 32), count * 4)?;
+    let mut names = Vec::new();
+    for i in 0..count {
+        let rva = u32_at(&table, i * 4);
+        let length = module
+            .size
+            .checked_sub(rva)
+            .ok_or_else(|| invalid("export name bounds"))?
+            .min(1024) as usize;
+        let name = bytes(rva, length)?;
+        let end = name
+            .iter()
+            .position(|b| *b == 0)
+            .ok_or_else(|| invalid("unterminated export name"))?;
+        names.push(String::from_utf8(name[..end].to_vec()).map_err(|e| invalid(e.to_string()))?);
+    }
+    Ok(names)
+}
+
 // Read export tables from target memory with image-relative bounds. Forwarders
 // may name another module's export or #ordinal; bounded recursion rejects cycles.
 fn resolve(
@@ -339,7 +443,11 @@ fn resolve(
         {
             return Err(invalid("export RVA outside target module"));
         }
-        let data = read(module.base + rva as u64, length)?;
+        let address = module
+            .base
+            .checked_add(rva as u64)
+            .ok_or_else(|| invalid("export address overflow"))?;
+        let data = read(address, length)?;
         if data.len() != length {
             return Err(invalid("short export read"));
         }
@@ -461,6 +569,33 @@ mod tests {
             b[360..360 + s.len()].copy_from_slice(s.as_bytes());
         }
         b
+    }
+    #[test]
+    fn export_name_enumeration_checks_target_image_bounds() {
+        let module = Module {
+            name: "fixture.dll".into(),
+            path: PathBuf::new(),
+            base: 0x1_8000_0000,
+            size: 1024,
+        };
+        let original = image(None);
+        let read = |address: u64, length: usize| {
+            let offset = (address - module.base) as usize;
+            Ok(original[offset..offset + length].to_vec())
+        };
+        assert_eq!(export_names(&module, &read).unwrap(), vec!["test"]);
+        for (offset, value) in [(280, 1_000_001u32), (288, 1023), (304, 1024)] {
+            let mut broken = original.clone();
+            broken[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+            assert!(
+                export_names(&module, &|address, length| {
+                    let offset = (address - module.base) as usize;
+                    Ok(broken[offset..offset + length].to_vec())
+                })
+                .is_err()
+            );
+        }
+        assert!(export_names(&module, &|_, _| Ok(Vec::new())).is_err());
     }
     #[test]
     fn target_export_resolution_handles_forwarders_ordinals_and_cycles() {
