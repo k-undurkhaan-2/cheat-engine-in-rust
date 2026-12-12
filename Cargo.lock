@@ -117,6 +117,7 @@ dependencies = [
 name = "ce-cli"
 version = "0.7.1"
 dependencies = [
+ "ce-aa",
  "ce-core",
  "ce-lua",
  "ce-native",
