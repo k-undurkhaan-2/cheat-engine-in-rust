@@ -5,6 +5,7 @@ struct Mock {
     bytes: Mutex<Vec<u8>>,
     protection: Mutex<PageProtection>,
     alive: AtomicBool,
+    created: std::sync::atomic::AtomicU64,
     allocations: Mutex<std::collections::BTreeSet<u64>>,
 }
 impl MemoryAccess for Mock {
@@ -12,7 +13,7 @@ impl MemoryAccess for Mock {
         77
     }
     fn creation_time(&self) -> Result<u64> {
-        Ok(100)
+        Ok(self.created.load(Ordering::Relaxed))
     }
     fn pointer_width(&self) -> usize {
         8
@@ -81,6 +82,7 @@ fn runtime() -> (LuaRuntime, Arc<Mock>) {
         bytes: Mutex::new(vec![0x90; 4096]),
         protection: Mutex::new(PageProtection(0x20)),
         alive: AtomicBool::new(true),
+        created: std::sync::atomic::AtomicU64::new(100),
         allocations: Mutex::default(),
     });
     (
@@ -571,4 +573,130 @@ fn source_diagnostics_and_dynamic_include_rejection_precede_writes() {
         .unwrap();
     r.aa_disable(id.id).unwrap();
     assert_eq!(r.lua.globals().get::<u32>("visits").unwrap(), 1);
+}
+
+struct WorkerExecutor {
+    memory: Arc<Mock>,
+    requests: Mutex<Vec<ce_aa::ExecutionInfo>>,
+    done: AtomicBool,
+    require_two: bool,
+    premature_wait: AtomicBool,
+}
+impl ce_aa::AaExecutor for WorkerExecutor {
+    fn start(&self, request: &ce_aa::ExecutionInfo) -> Result<ce_aa::ExecutionProgress> {
+        self.requests.lock().unwrap().push(request.clone());
+        Ok(ce_aa::ExecutionProgress::Running)
+    }
+    fn poll(&self, _: u64, _: ProcessIdentity) -> Result<ce_aa::ExecutionProgress> {
+        let requests = self.requests.lock().unwrap();
+        let flags: Vec<_> = requests
+            .iter()
+            .map(|r| {
+                let mut flag = [0];
+                read_exact(&*self.memory, r.entry.unwrap() - 1, &mut flag).unwrap();
+                flag[0] == 1
+            })
+            .collect();
+        if self.require_two
+            && flags.len() == 2
+            && flags.iter().any(|b| *b)
+            && !flags.iter().all(|b| *b)
+        {
+            self.premature_wait.store(true, Ordering::Relaxed);
+        }
+        Ok(
+            if self.done.load(Ordering::Relaxed)
+                || ((!self.require_two || flags.len() == 2) && flags.iter().all(|b| *b))
+            {
+                ce_aa::ExecutionProgress::Completed {
+                    exit_code: Some(0),
+                    library: None,
+                }
+            } else {
+                ce_aa::ExecutionProgress::Running
+            },
+        )
+    }
+    fn exports(&self, _: ProcessIdentity) -> Result<Vec<ce_aa::ExportSymbol>> {
+        Ok(Vec::new())
+    }
+    fn forget_exited(&self, _: ProcessIdentity) {}
+}
+fn worker_runtime(require_two: bool) -> (LuaRuntime, Arc<WorkerExecutor>) {
+    let (_, memory) = runtime();
+    let backend = Arc::new(WorkerExecutor {
+        memory: memory.clone(),
+        requests: Mutex::default(),
+        done: AtomicBool::new(false),
+        require_two,
+        premature_wait: AtomicBool::new(false),
+    });
+    (
+        LuaRuntime::with_aa_executor(ScriptContext::new(memory), backend.clone()).unwrap(),
+        backend,
+    )
+}
+fn worker_script(name: &str) -> String {
+    format!(
+        "[ENABLE]\nalloc(worker_{name},64)\nlabel(stop_{name})\nlabel(entry_{name})\nregistersymbol(stop_{name})\nworker_{name}:\nstop_{name}:\ndb 0\nentry_{name}:\nret\ncreatethread(entry_{name})\n[DISABLE]\nluacall(stops=(stops or '')..'{name}')\nstop_{name}:\ndb 01\nunregistersymbol(stop_{name})\ndealloc(worker_{name})"
+    )
+}
+#[test]
+fn session_cleanup_stops_every_worker_before_waiting_or_freeing_resources() {
+    let (mut r, backend) = worker_runtime(true);
+    r.aa_enable(&worker_script("a")).unwrap();
+    table(&r, &worker_script("b"));
+    r.execute(
+        "getAddressList().getMemoryRecordByID(1).Active=true",
+        "worker CT",
+    )
+    .unwrap();
+    r.context.cancel.cancel();
+    r.cleanup().unwrap();
+    assert_eq!(r.lua.globals().get::<String>("stops").unwrap(), "ba");
+    assert!(!backend.premature_wait.load(Ordering::Relaxed));
+    assert_eq!(backend.requests.lock().unwrap().len(), 2);
+    assert!(backend.memory.allocations.lock().unwrap().is_empty());
+    assert!(r.aa_list().unwrap().is_empty());
+    assert!(r.context.active_scripts.lock().unwrap().is_empty());
+}
+#[test]
+fn disable_lua_failure_is_recorded_before_execution_and_retry_never_replays_it() {
+    let (mut r, backend) = worker_runtime(false);
+    let source = worker_script("a").replace(
+        "luacall(stops=(stops or '')..'a')",
+        "luacall(stops=(stops or '')..'a'; error('stop failed'))",
+    );
+    let handle = r.aa_enable(&source).unwrap();
+    assert!(r.aa_disable(handle.id).is_err());
+    assert_eq!(r.lua.globals().get::<String>("stops").unwrap(), "a");
+    assert!(!backend.memory.allocations.lock().unwrap().is_empty());
+    backend.done.store(true, Ordering::Relaxed);
+    r.aa_disable(handle.id).unwrap();
+    assert_eq!(r.lua.globals().get::<String>("stops").unwrap(), "a");
+    assert_eq!(backend.requests.lock().unwrap().len(), 1);
+    assert!(backend.memory.allocations.lock().unwrap().is_empty());
+}
+
+#[test]
+fn changed_target_identity_refuses_stop_lua_before_any_side_effects() {
+    let (mut r, backend) = worker_runtime(false);
+    let handle = r.aa_enable(&worker_script("a")).unwrap();
+    backend.memory.created.store(101, Ordering::Relaxed);
+    assert!(
+        r.aa_disable(handle.id)
+            .unwrap_err()
+            .to_string()
+            .contains("identity changed")
+    );
+    assert!(
+        r.lua
+            .globals()
+            .get::<Option<String>>("stops")
+            .unwrap()
+            .is_none()
+    );
+    backend.memory.created.store(100, Ordering::Relaxed);
+    r.aa_disable(handle.id).unwrap();
+    assert_eq!(r.lua.globals().get::<String>("stops").unwrap(), "a");
 }

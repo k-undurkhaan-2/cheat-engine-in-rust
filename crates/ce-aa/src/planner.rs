@@ -18,7 +18,12 @@ pub(crate) struct Write {
     pub line: usize,
     pub binary: bool,
 }
+pub(crate) struct ThreadCall {
+    pub address: u64,
+    pub line: usize,
+}
 pub(crate) struct Plan {
+    pub threads: Vec<ThreadCall>,
     pub writes: Vec<Write>,
     pub protections: Vec<(u64, usize)>,
     pub locals: BTreeMap<String, u64>,
@@ -233,6 +238,16 @@ pub(crate) fn prepare(
     } = resources;
     let filtered = crate::filter_architecture(&source.text, memory.pointer_width())?;
     let parsed = parse(&filtered)?;
+    for line in &parsed.lines {
+        if matches!(&line.kind, Kind::Directive(name, _) if name == "createthread")
+            && memory.pointer_width() != 8
+        {
+            return Err(diag(
+                line.number,
+                "createthread requires a native x64 target",
+            ));
+        }
+    }
     let mut symbols = external.clone();
     for (name, address) in &exports.symbols {
         symbols.entry(name.clone()).or_insert(*address);
@@ -753,7 +768,24 @@ pub(crate) fn prepare(
             }
         }
     }
+    let mut threads = Vec::new();
+    for line in &lines {
+        if let Kind::Directive(name, args) = &line.kind
+            && name == "createthread"
+        {
+            let address = eval(&args[0], &**memory, &symbols, line.number)?;
+            if address == 0 {
+                return Err(diag(line.number, "thread entry must be nonzero"));
+            }
+            checked_range(&**memory, address, 1).map_err(|e| diag(line.number, e))?;
+            threads.push(ThreadCall {
+                address,
+                line: line.number,
+            });
+        }
+    }
     Ok(Plan {
+        threads,
         writes,
         protections,
         locals: owned,

@@ -196,7 +196,7 @@ pub(crate) fn parse(source: &str) -> AaResult<Parsed> {
                 "define" | "assert" | "aobscan" | "readmem" | "fullaccess" | "loadbinary" => 2..=2,
                 "alloc" | "globalalloc" => 2..=3,
                 "align" => 1..=2,
-                "reassemble" => 1..=1,
+                "reassemble" | "createthread" => 1..=1,
                 "include" => {
                     return Err(Diagnostic::new(
                         number,
@@ -398,7 +398,8 @@ mod tests {
             1.5f32.to_bits() as u64
         );
         assert!(parse("label(a)\nalloc(a,10)").is_err());
-        assert!(parse("createthread(a)").is_err());
+        assert!(parse("createthread(a)").is_ok());
+        assert!(parse("createthread()").is_err());
         assert!(
             expand(
                 "a",

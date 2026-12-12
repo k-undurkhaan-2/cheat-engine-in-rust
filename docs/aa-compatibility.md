@@ -33,6 +33,7 @@ CMake >= 3.31; runtime execution requires no compiler or external assembler.
 | `loadbinary(address,path)` | Raw bytes at an explicit address without moving the assembly cursor; static dependencies captured before Lua, 16 MiB combined binary snapshot limit, unified patch conflicts/protection/restoration. Lua-generated binary dependencies are rejected. |
 | `loadlibrary(path)` | Native x64 only. Runs before planning, including during checks; defaults to a cancellable 30-second wait. Reuses the same canonical loaded path; retains the DLL for the target lifetime and keeps interrupted operations queryable. |
 | Module exports | Loaded DLL exports accept `module.dll.Export` and `"module.dll".Export`. Unique short names are accepted; ambiguous names require qualification. User-registered symbols take precedence. |
+| `createthread(address)` | Native x64 only; null argument, asynchronous startup after patch writes, cache flushes and symbol publication. Checks validate the entry without starting a thread. Activation-owned execution records survive failures and interrupted cleanup. |
 
 Branches use stable near forms unless explicitly short. No far-branch expansion
 is allowed to enlarge an existing patch. `loop`/`jcxz` family retains its native
@@ -45,8 +46,8 @@ There is no implicit restoration of arbitrary Lua side effects. Cleanup is
 conditional on the journal matching current target state. Check-mode temporary
 allocations are also retained as recovery records if releasing them fails.
 
-Unsupported controls fail explicitly, including `createthread`,
-C blocks, preprocessor conditionals and debugger operations. x86 injection hosts,
+Unsupported controls fail explicitly, including C blocks, general preprocessor
+conditionals and debugger operations. x86 injection hosts,
 debugger/driver features and ABI V4 remain outside this increment.
 MPX registers and HLE prefixes removed by the pinned AsmJit are rejected.
 The build-directory compatibility adaptation leaves the vendored snapshots intact.

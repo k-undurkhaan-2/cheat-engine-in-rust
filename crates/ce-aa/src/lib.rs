@@ -27,6 +27,8 @@ mod execution_tests;
 mod phase7_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod thread_tests;
 pub use backend::{AssemblyOutput, SourcePosition, assemble, assemble_with_map};
 use serde::{Deserialize, Serialize};
 

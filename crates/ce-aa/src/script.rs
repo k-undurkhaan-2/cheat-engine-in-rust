@@ -7,12 +7,14 @@ pub type BinaryAssets = BTreeMap<usize, Arc<[u8]>>;
 pub struct PreparedScript {
     pub text: String,
     pub binaries: BinaryAssets,
+    pub locations: Vec<crate::SourceLocation>,
 }
 impl PreparedScript {
     pub fn plain(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
             binaries: BinaryAssets::new(),
+            locations: Vec::new(),
         }
     }
 }

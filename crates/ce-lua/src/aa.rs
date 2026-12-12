@@ -1,8 +1,7 @@
 use super::*;
+use ce_aa::ActivationState;
 pub use ce_aa::SourceOrigin;
-use ce_aa::{
-    ActivationHandle, ActivationInfo, ActivationState, Diagnostic, Engine, SourceDocument,
-};
+use ce_aa::{ActivationHandle, ActivationInfo, Diagnostic, Engine, SourceDocument};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -45,6 +44,11 @@ impl Expansion {
         ce_aa::PreparedScript {
             text: self.text.clone(),
             binaries: self.binaries.clone(),
+            locations: self
+                .origins
+                .iter()
+                .map(|&line| self.document.location(line))
+                .collect(),
         }
     }
     fn diagnostic(&self, mut error: Diagnostic) -> Error {
@@ -246,22 +250,39 @@ fn enable_with_origin(
         .lock()
         .map_err(|_| invalid("AA documents lock"))?
         .insert(handle.id, document.clone());
-    let result = expand(lua, context, document, true, false, Some(handle)).and_then(|expanded| {
-        state
+    let expanded = match expand(lua, context, document, true, false, Some(handle)) {
+        Ok(expanded) => expanded,
+        Err(error) => {
+            state
+                .engine
+                .lock()
+                .map_err(|_| invalid("AA lock"))?
+                .abort_preparation(handle)
+                .map_err(|cleanup| Error::Script(format!("{error}; cleanup: {cleanup}")))?;
+            state
+                .documents
+                .lock()
+                .map_err(|_| invalid("AA documents lock"))?
+                .remove(&handle.id);
+            return Err(error);
+        }
+    };
+    let result = state
+        .engine
+        .lock()
+        .map_err(|_| invalid("AA lock"))?
+        .enable_reserved(handle, &expanded.prepared(), &context.cancel)
+        .map_err(|e| expanded.diagnostic(e));
+    if let Err(error) = result {
+        if state
             .engine
             .lock()
             .map_err(|_| invalid("AA lock"))?
-            .enable_reserved(handle, &expanded.prepared(), &context.cancel)
-            .map_err(|e| expanded.diagnostic(e))
-    });
-    if let Err(error) = result {
-        let mut engine = state.engine.lock().map_err(|_| invalid("AA lock"))?;
-        if engine.source(handle).ok().flatten().is_some() {
-            engine
-                .abort_preparation(handle)
-                .map_err(|cleanup| Error::Script(format!("{error}; cleanup: {cleanup}")))?;
-        }
-        if engine.source(handle).ok().flatten().is_none() {
+            .source(handle)
+            .ok()
+            .flatten()
+            .is_none()
+        {
             state
                 .documents
                 .lock()
@@ -272,61 +293,100 @@ fn enable_with_origin(
     }
     Ok(handle)
 }
-fn disable(lua: &Lua, context: &ScriptContext, handle: ActivationHandle) -> Result<()> {
+fn stop(lua: &Lua, context: &ScriptContext, handle: ActivationHandle) -> Result<()> {
     let state = coordinator(lua).map_err(|e| Error::Script(e.to_string()))?;
-    let (source, recovering) = {
-        let engine = state.engine.lock().map_err(|_| invalid("AA lock"))?;
-        (
-            engine
-                .source(handle)
-                .map_err(|e| Error::Script(e.to_string()))?,
-            engine
-                .list()
-                .iter()
-                .any(|s| s.handle == handle && s.state == ActivationState::RecoveryRequired),
-        )
-    };
-    let Some(_) = source else {
-        return Ok(());
-    };
-    let cleanup = Cancellation::default();
-    context.cancel.with_override(&cleanup, || {
-        let expanded = if context.memory.is_alive() && !recovering {
-            let document = state
-                .documents
-                .lock()
-                .map_err(|_| invalid("AA documents lock"))?
-                .get(&handle.id)
-                .cloned()
-                .ok_or_else(|| invalid("AA source snapshot unavailable"))?;
-            if document.has_disable_section() {
-                Some(expand(lua, context, document, false, false, Some(handle))?)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-        state
-            .engine
-            .lock()
-            .map_err(|_| invalid("AA lock"))?
-            .disable_prepared(
-                handle,
-                expanded.as_ref().map(Expansion::prepared).as_ref(),
-                &cleanup,
-            )
-            .map_err(|e| {
-                expanded
-                    .as_ref()
-                    .map_or_else(|| Error::Script(e.to_string()), |s| s.diagnostic(e.clone()))
-            })?;
-        state
+    let needs_stop = state
+        .engine
+        .lock()
+        .map_err(|_| invalid("AA lock"))?
+        .begin_disable(handle)
+        .map_err(|e| Error::Script(e.to_string()))?;
+    let expanded = (|| {
+        if !needs_stop || !context.memory.is_alive() {
+            return Ok(None);
+        }
+        let document = state
             .documents
             .lock()
             .map_err(|_| invalid("AA documents lock"))?
-            .remove(&handle.id);
-        Ok(())
+            .get(&handle.id)
+            .cloned()
+            .ok_or_else(|| invalid("AA source snapshot unavailable"))?;
+        if document.has_disable_section() {
+            expand(lua, context, document, false, false, Some(handle)).map(Some)
+        } else {
+            Ok(None)
+        }
+    })();
+    let expanded = match expanded {
+        Ok(expanded) => expanded,
+        Err(error) => {
+            state
+                .engine
+                .lock()
+                .map_err(|_| invalid("AA lock"))?
+                .stop_failed(handle, &error.to_string())
+                .map_err(|e| Error::Script(e.to_string()))?;
+            return Err(error);
+        }
+    };
+    state
+        .engine
+        .lock()
+        .map_err(|_| invalid("AA lock"))?
+        .stop_prepared(
+            handle,
+            expanded.as_ref().map(Expansion::prepared).as_ref(),
+            &context.cancel,
+        )
+        .map_err(|e| {
+            expanded
+                .as_ref()
+                .map_or_else(|| Error::Script(e.to_string()), |s| s.diagnostic(e.clone()))
+        })
+}
+fn finish_disable(
+    lua: &Lua,
+    context: &ScriptContext,
+    handle: ActivationHandle,
+    timeout: Duration,
+) -> Result<()> {
+    let state = coordinator(lua).map_err(|e| Error::Script(e.to_string()))?;
+    state
+        .engine
+        .lock()
+        .map_err(|_| invalid("AA lock"))?
+        .finish_disable(handle, &context.cancel, timeout)
+        .map_err(|e| Error::Script(e.to_string()))?;
+    state
+        .documents
+        .lock()
+        .map_err(|_| invalid("AA documents lock"))?
+        .remove(&handle.id);
+    let mut records = state
+        .records
+        .lock()
+        .map_err(|_| invalid("AA records lock"))?;
+    let removed: Vec<_> = records
+        .iter()
+        .filter(|(_, h)| **h == handle)
+        .map(|(&id, _)| id)
+        .collect();
+    for id in removed {
+        records.remove(&id);
+        context
+            .active_scripts
+            .lock()
+            .map_err(|_| invalid("script state lock"))?
+            .remove(&id);
+    }
+    Ok(())
+}
+fn disable(lua: &Lua, context: &ScriptContext, handle: ActivationHandle) -> Result<()> {
+    let cleanup = Cancellation::default();
+    context.cancel.with_override(&cleanup, || {
+        stop(lua, context, handle)?;
+        finish_disable(lua, context, handle, Duration::from_secs(5))
     })
 }
 pub(crate) fn activate(lua: &Lua, context: &ScriptContext, id: u32, value: bool) -> Result<()> {
@@ -638,25 +698,7 @@ impl LuaRuntime {
             .lock()
             .map_err(|_| invalid("AA lock"))?
             .handle(id);
-        disable(&self.lua, &self.context, handle)?;
-        let mut records = state
-            .records
-            .lock()
-            .map_err(|_| invalid("AA records lock"))?;
-        let removed: Vec<_> = records
-            .iter()
-            .filter(|(_, h)| **h == handle)
-            .map(|(&id, _)| id)
-            .collect();
-        for id in removed {
-            records.remove(&id);
-            self.context
-                .active_scripts
-                .lock()
-                .map_err(|_| invalid("script state lock"))?
-                .remove(&id);
-        }
-        Ok(())
+        disable(&self.lua, &self.context, handle)
     }
     pub fn aa_list(&self) -> Result<Vec<ActivationInfo>> {
         Ok(coordinator(&self.lua)
@@ -692,9 +734,29 @@ impl LuaRuntime {
         let result = (|| {
             let mut records = self.aa_list()?;
             records.reverse();
-            for record in records {
-                self.aa_disable(record.handle.id)?;
-            }
+            let cleanup = Cancellation::default();
+            self.context.cancel.with_override(&cleanup, || {
+                let mut errors = Vec::new();
+                for record in &records {
+                    if let Err(error) = stop(&self.lua, &self.context, record.handle) {
+                        errors.push(error.to_string());
+                    }
+                }
+                let started = Instant::now();
+                for record in records {
+                    let remaining = Duration::from_secs(5).saturating_sub(started.elapsed());
+                    if let Err(error) =
+                        finish_disable(&self.lua, &self.context, record.handle, remaining)
+                    {
+                        errors.push(error.to_string());
+                    }
+                }
+                if errors.is_empty() {
+                    Ok(())
+                } else {
+                    Err(Error::Script(errors.join("; ")))
+                }
+            })?;
             self.clear_timers();
             scans::cleanup(&self.scans, true);
             self.aa_clear_globals()?;

@@ -12,6 +12,7 @@ fn prepared(source: &str, directory: &Path, width: usize) -> PreparedScript {
     .unwrap();
     PreparedScript {
         text: doc.text.clone(),
+        locations: Vec::new(),
         binaries: (1..=doc.text.lines().count())
             .filter_map(|line| doc.binary(line).map(|bytes| (line, bytes)))
             .collect(),

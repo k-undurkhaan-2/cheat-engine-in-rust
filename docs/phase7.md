@@ -282,3 +282,30 @@ Rust hosts may supply a mock or custom `AaExecutor` through
 `Engine::with_executor` and `LuaRuntime::with_aa_executor`. The original
 constructors remain available; the Lua runtime's default native backend opens
 no execution handle until a native operation is requested.
+
+
+## Asynchronous workers and recovery (0.7.1)
+
+`createthread(address)` starts a native x64 worker after all patches have been
+written, instruction caches flushed, and symbols published. The worker receives
+a null parameter. The command returns immediately and its execution ID remains
+visible through the query APIs. Checks only validate thread directives and never
+start their threads. The x86 path reports an explicit unsupported-operation
+error before allocation or execution.
+
+Each activation gets one saved DISABLE attempt, marked as started before Lua
+or native effects can run. This also applies when a worker started but enable
+later failed. Stop writes to private allocations take effect immediately.
+Automatic patch/protection restoration and memory release wait for AA workers;
+a live worker conservatively retains the session's AA resources.
+
+A normal disable waits at most five seconds. Timeout, cancellation, conflicts
+or cleanup failure preserve a recovery handle, journal and allocations. Retrying
+`aa disable` waits and cleans up without replaying Lua, loading libraries or
+starting the same worker again. Native and Lua side effects are not rolled back,
+and workers are never terminated forcibly.
+
+Session cleanup first sends each activation its saved stop action, then waits
+collectively and reclaims resources. Cleanup failure preserves the original
+session. Target exit discards local handles and records without writing to a
+reused PID. Loaded DLLs remain owned by the target process throughout.
