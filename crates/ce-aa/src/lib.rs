@@ -5,7 +5,9 @@ mod relocate;
 mod source;
 mod syntax;
 pub use engine::*;
-pub use source::{SourceDocument, SourceLocation, SourceOrigin, language_markers};
+pub use source::{
+    SourceDocument, SourceLocation, SourceOrigin, filter_architecture, language_markers,
+};
 pub use syntax::section;
 #[cfg(test)]
 mod phase7_tests;

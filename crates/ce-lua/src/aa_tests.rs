@@ -95,6 +95,39 @@ fn table(runtime: &LuaRuntime, script: &str) {
     ct.set(id, "script", script).unwrap();
     *runtime.context.table.lock().unwrap() = ct;
 }
+
+#[test]
+fn inactive_architecture_has_no_lua_or_dependency_side_effects() {
+    let (mut r, memory) = runtime();
+    r.execute(
+        r#"
+        local script = [=[
+[32-BIT]
+include(must_not_exist)
+{$lua}
+error('inactive architecture')
+{$asm}
+[/32-BIT]
+[64-BIT]
+{$lua}
+architecture_visits = (architecture_visits or 0) + 1
+{$asm}
+10000:
+db 64
+[/64-BIT]
+]=]
+        assert(autoAssembleCheck(script))
+        assert(architecture_visits == 1)
+        local ok, info = autoAssemble(script)
+        assert(ok, info)
+        assert(architecture_visits == 2 and readByte(0x10000) == 0x64)
+        assert(autoAssemble(script, false, info))
+    "#,
+        "architecture branches",
+    )
+    .unwrap();
+    assert_eq!(memory.bytes.lock().unwrap()[0], 0x90);
+}
 #[test]
 fn mixed_blocks_return_assembly_and_restore_syntaxcheck_after_errors() {
     let (mut r, memory) = runtime();

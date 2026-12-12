@@ -159,3 +159,29 @@ See [0.7.0 validation record](releases/0.7.0.md) for verified run identities.
 Compatibility references and deliberate CE differences are recorded in the
 [AA compatibility table](aa-compatibility.md). Threads, library loading, C blocks
 and conditional preprocessing remain outside this increment.
+
+## Target architecture blocks (0.7.1)
+
+Pair each `[32-BIT]` or `[64-BIT]` with its matching closing marker. Selection
+uses the attached target's pointer width, including a 32-bit target controlled
+by the 64-bit CLI. Selection happens before reading include dependencies and
+before executing Lua, for both ENABLE and DISABLE snapshots.
+
+```text
+[ENABLE]
+[32-BIT]
+include(fragments/x86)
+[/32-BIT]
+[64-BIT]
+include(fragments/x64)
+[/64-BIT]
+[DISABLE]
+```
+
+The inactive fragment need not exist. Blocks may nest up to 32 levels, but must
+close within their source file and section. Crossed, unmatched and unclosed
+markers are errors even in inactive branches. Diagnostics retain the original
+line and include chain. Architecture-looking text inside Lua strings or comments
+is ordinary Lua content. Rust callers loading a source snapshot should use
+`SourceDocument::load_for_target` with the target pointer width; the original
+`load` entry point retains host-width selection for compatibility.

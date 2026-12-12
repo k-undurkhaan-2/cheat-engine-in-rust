@@ -218,7 +218,8 @@ pub(crate) fn prepare(
         globals,
         created,
     } = resources;
-    let parsed = parse(source)?;
+    let source = crate::filter_architecture(source, memory.pointer_width())?;
+    let parsed = parse(&source)?;
     let mut symbols = external.clone();
     symbols.extend(seed.clone());
     for module in memory.modules().map_err(|e| diag(1, e))? {

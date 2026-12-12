@@ -228,6 +228,26 @@ fn code_cave_forward_labels_symbols_and_restore_both_architectures() {
         assert!(engine.list().is_empty());
     }
 }
+
+#[test]
+fn architecture_selects_target_in_direct_engine_calls() {
+    for width in [4, 8] {
+        let memory = Memory::new(width);
+        let mut engine = engine(&memory);
+        let script = "[32-BIT]\n10000:\ndb 32\n[/32-BIT]\n[64-BIT]\n10000:\ndb 64\n[/64-BIT]";
+        let handle = engine
+            .enable(script, script, &Cancellation::default())
+            .unwrap();
+        assert_eq!(
+            memory.bytes(0x10000, 1),
+            [if width == 4 { 0x32 } else { 0x64 }]
+        );
+        engine
+            .disable(handle, None, &Cancellation::default())
+            .unwrap();
+        assert_eq!(memory.bytes(0x10000, 1), [0x90]);
+    }
+}
 #[test]
 fn failed_validation_never_writes_existing_memory() {
     for script in [

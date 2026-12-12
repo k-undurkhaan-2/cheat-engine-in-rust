@@ -76,10 +76,20 @@ impl SourceDocument {
             .lines()
             .any(|line| matches!(lexer.line(line), SourceLine::Section(false)))
     }
-    pub fn load(
+    pub fn load(source: &str, origin: SourceOrigin, working_directory: &Path) -> AaResult<Self> {
+        Self::load_for_target(
+            source,
+            origin,
+            working_directory,
+            std::mem::size_of::<usize>(),
+        )
+    }
+    /// Select architecture before opening any dependencies or evaluating Lua.
+    pub fn load_for_target(
         source: &str,
         mut origin: SourceOrigin,
         working_directory: &Path,
+        pointer_width: usize,
     ) -> AaResult<Self> {
         if let Some(path) = &origin.path {
             let path = if path.is_absolute() {
@@ -96,7 +106,14 @@ impl SourceDocument {
             lines: Vec::new(),
         };
         let mut stack = origin.path.iter().cloned().collect::<Vec<_>>();
-        doc.append(source, &origin, working_directory, &[], &mut stack, 0)?;
+        doc.append(
+            source,
+            &origin,
+            working_directory,
+            &[],
+            &mut stack,
+            pointer_width,
+        )?;
         Ok(doc)
     }
     pub fn diagnostic(&self, error: Diagnostic) -> Diagnostic {
@@ -120,10 +137,21 @@ impl SourceDocument {
         cwd: &Path,
         trace: &[SourceLocation],
         stack: &mut Vec<PathBuf>,
-        depth: usize,
+        pointer_width: usize,
     ) -> AaResult<()> {
+        let depth = trace.len();
+        let filtered = filter_architecture(source, pointer_width).map_err(|error| {
+            MappedLine {
+                location: SourceLocation {
+                    origin: origin.clone(),
+                    line: error.line,
+                },
+                trace: trace.to_vec(),
+            }
+            .diagnostic(error)
+        })?;
         let mut lexer = Lexer::default();
-        for (index, raw) in source.lines().enumerate() {
+        for (index, raw) in filtered.lines().enumerate() {
             let mapped = MappedLine {
                 location: SourceLocation {
                     origin: origin.clone(),
@@ -219,7 +247,7 @@ impl SourceDocument {
                         cwd,
                         &nested_trace,
                         stack,
-                        depth + 1,
+                        pointer_width,
                     )?;
                     stack.pop();
                     continue;
@@ -241,6 +269,62 @@ impl SourceDocument {
         }
         Ok(())
     }
+}
+
+/// Remove inactive architecture blocks without changing line positions.
+/// Blocks are local to a source file and cannot straddle ENABLE/DISABLE.
+pub fn filter_architecture(source: &str, pointer_width: usize) -> AaResult<String> {
+    if !matches!(pointer_width, 4 | 8) {
+        return Err(Diagnostic::new(1, "target pointer width must be 4 or 8"));
+    }
+    if source.len() > MAX_SOURCE {
+        return Err(Diagnostic::new(1, "script exceeds 1 MiB"));
+    }
+    let mut lexer = Lexer::default();
+    let mut blocks: Vec<(usize, usize)> = Vec::new();
+    let mut output = String::new();
+    for (index, raw) in source.lines().enumerate() {
+        let line = index + 1;
+        let kind = lexer.line(raw);
+        let marker = match &kind {
+            SourceLine::Asm(text) => match text.trim().to_ascii_lowercase().as_str() {
+                "[32-bit]" => Some((4, true)),
+                "[64-bit]" => Some((8, true)),
+                "[/32-bit]" => Some((4, false)),
+                "[/64-bit]" => Some((8, false)),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some((width, opening)) = marker {
+            if opening {
+                if blocks.len() == MAX_DEPTH {
+                    return Err(Diagnostic::new(line, "architecture nesting exceeds 32"));
+                }
+                blocks.push((width, line));
+            } else if blocks.pop().is_none_or(|(expected, _)| expected != width) {
+                return Err(Diagnostic::new(
+                    line,
+                    "unmatched or crossed architecture block",
+                ));
+            }
+        } else {
+            if matches!(kind, SourceLine::Section(_)) && !blocks.is_empty() {
+                return Err(Diagnostic::new(
+                    line,
+                    "architecture blocks cannot cross sections",
+                ));
+            }
+            if blocks.iter().all(|(width, _)| *width == pointer_width) {
+                output.push_str(raw);
+            }
+        }
+        output.push('\n');
+    }
+    if let Some((_, line)) = blocks.last() {
+        return Err(Diagnostic::new(*line, "unclosed architecture block"));
+    }
+    Ok(output)
 }
 
 pub(crate) enum SourceLine {
@@ -379,6 +463,69 @@ pub fn language_markers(source: &str) -> Vec<Option<bool>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn architecture_filters_dependencies_and_preserves_locations() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("selected.cea"),
+            "[64-BIT]\n10000:\ndb 64\n[/64-BIT]",
+        )
+        .unwrap();
+        let source = "[32-BIT]\ninclude(missing)\n{$lua}\nerror('inactive')\n{$asm}\n[/32-BIT]\n[64-BIT]\ninclude(selected)\n[/64-BIT]";
+        let doc = SourceDocument::load_for_target(
+            source,
+            SourceOrigin::file(dir.path().join("root.cea")),
+            dir.path(),
+            8,
+        )
+        .unwrap();
+        assert!(!doc.text.contains("missing"));
+        assert!(!doc.text.contains("error"));
+        let line = doc.text.lines().position(|s| s == "db 64").unwrap() + 1;
+        let diagnostic = doc.diagnostic(Diagnostic::new(line, "test"));
+        assert_eq!(diagnostic.line, 3);
+        assert_eq!(diagnostic.include_trace[0].line, 8);
+        assert!(
+            diagnostic
+                .origin
+                .unwrap()
+                .path
+                .unwrap()
+                .ends_with("selected.cea")
+        );
+        assert!(
+            SourceDocument::load_for_target(source, SourceOrigin::default(), dir.path(), 4)
+                .is_err()
+        );
+    }
+    #[test]
+    fn architecture_rejects_unbalanced_crossed_and_cross_section_blocks() {
+        for source in [
+            "[32-BIT]",
+            "[/64-BIT]",
+            "[32-BIT]\n[/64-BIT]",
+            "[32-BIT]\n[DISABLE]\n[/32-BIT]",
+        ] {
+            assert!(filter_architecture(source, 8).is_err(), "{source}");
+        }
+        assert!(
+            filter_architecture(&"[64-BIT]\n".repeat(33), 8)
+                .unwrap_err()
+                .message
+                .contains("32")
+        );
+        let source = "[64-BIT]\n[32-BIT]\nnever\n[/32-BIT]\nselected\n[/64-BIT]";
+        assert_eq!(
+            filter_architecture(source, 8).unwrap(),
+            "\n\n\n\nselected\n\n"
+        );
+        assert_eq!(filter_architecture(source, 4).unwrap(), "\n".repeat(6));
+        assert!(
+            filter_architecture("{$lua}\nlocal s = [[\n[32-BIT]\n]]\n{$asm}", 8)
+                .unwrap()
+                .contains("[32-BIT]")
+        );
+    }
     #[test]
     fn nested_includes_snapshot_both_sections_and_map_diagnostics() {
         let dir = tempfile::tempdir().unwrap();

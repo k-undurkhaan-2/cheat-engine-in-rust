@@ -152,8 +152,13 @@ fn enable_with_origin(
         return Err(invalid("cannot enable scripts during session cleanup"));
     }
     let document = Arc::new(
-        SourceDocument::load(source, origin, &state.working_directory)
-            .map_err(|e| Error::Script(e.to_string()))?,
+        SourceDocument::load_for_target(
+            source,
+            origin,
+            &state.working_directory,
+            context.memory.pointer_width(),
+        )
+        .map_err(|e| Error::Script(e.to_string()))?,
     );
     let expanded = expand(lua, document.clone(), true, false)?;
     let handle = state
@@ -403,8 +408,13 @@ fn check_with_origin(
     let document = match saved {
         Some(doc) => doc,
         None => Arc::new(
-            SourceDocument::load(text, origin, &state.working_directory)
-                .map_err(|e| Error::Script(e.to_string()))?,
+            SourceDocument::load_for_target(
+                text,
+                origin,
+                &state.working_directory,
+                context.memory.pointer_width(),
+            )
+            .map_err(|e| Error::Script(e.to_string()))?,
         ),
     };
     let expanded = expand(lua, document, enabling, true)?;
