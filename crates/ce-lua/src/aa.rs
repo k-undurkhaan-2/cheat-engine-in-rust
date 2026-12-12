@@ -467,7 +467,7 @@ pub(crate) fn register(
                 .map_err(|_| lua_error("AA lock"))?
                 .aa_executions()
                 .map_err(lua_error)?;
-            snapshots::to_lua(lua, records)
+            snapshots::to_lua(lua, serde_json::json!(records))
         })?,
     )?;
     cer.set(
@@ -480,7 +480,7 @@ pub(crate) fn register(
                 .map_err(|_| lua_error("AA lock"))?
                 .aa_libraries()
                 .map_err(lua_error)?;
-            snapshots::to_lua(lua, records)
+            snapshots::to_lua(lua, serde_json::json!(records))
         })?,
     )?;
     let waiting = context.clone();
@@ -494,7 +494,7 @@ pub(crate) fn register(
                 .map_err(|_| lua_error("AA lock"))?
                 .aa_wait(id, timeout, &waiting.cancel)
                 .map_err(lua_error)?;
-            snapshots::to_lua(lua, record)
+            snapshots::to_lua(lua, serde_json::json!(record))
         })?,
     )?;
     let ctx = context.clone();
