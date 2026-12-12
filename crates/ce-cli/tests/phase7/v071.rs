@@ -495,21 +495,56 @@ fn loader_timeout_and_cancellation_keep_operations_until_observed_completion() {
 #[test]
 #[ignore = "hosted native runtime acceptance"]
 fn denied_native_thread_start_is_queryable_and_releases_unstarted_aa_resources() {
+    struct DeniedStart(ce_native::NativeAaExecutor);
+    impl ce_aa::AaExecutor for DeniedStart {
+        fn start(
+            &self,
+            request: &ce_aa::ExecutionInfo,
+        ) -> ce_core::Result<ce_aa::ExecutionProgress> {
+            // Apply the failure only at the real native start boundary. Planning
+            // and module snapshots must retain the runner's normal access.
+            let _restricted = RestrictedCaller::new();
+            ce_aa::AaExecutor::start(&self.0, request)
+        }
+        fn poll(
+            &self,
+            id: u64,
+            target: ce_core::ProcessIdentity,
+        ) -> ce_core::Result<ce_aa::ExecutionProgress> {
+            ce_aa::AaExecutor::poll(&self.0, id, target)
+        }
+        fn exports(
+            &self,
+            target: ce_core::ProcessIdentity,
+        ) -> ce_core::Result<Vec<ce_aa::ExportSymbol>> {
+            ce_aa::AaExecutor::exports(&self.0, target)
+        }
+        fn forget_exited(&self, target: ce_core::ProcessIdentity) {
+            ce_aa::AaExecutor::forget_exited(&self.0, target);
+        }
+    }
     let mut fixture = Fixture::new(false);
     let context = fixture.context();
-    let mut runtime = LuaRuntime::new(context.clone()).unwrap();
+    let mut runtime = LuaRuntime::with_aa_executor(
+        context.clone(),
+        std::sync::Arc::new(DeniedStart(ce_native::NativeAaExecutor::default())),
+    )
+    .unwrap();
     writeln!(fixture.child.stdin.as_mut().unwrap(), "deny-threads").unwrap();
     let mut line = String::new();
     fixture.output.read_line(&mut line).unwrap();
     assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["ok"], true);
-    let _restricted = RestrictedCaller::new();
     let source = format!(
         "alloc(private,64)\nregistersymbol(private)\ncreatethread({:X})",
         fixture.code
     );
-    assert!(runtime.aa_enable(&source).is_err());
+    let error = runtime.aa_enable(&source).unwrap_err();
     let records = runtime.aa_executions().unwrap();
-    assert_eq!(records.len(), 1);
+    assert_eq!(
+        records.len(),
+        1,
+        "failure must occur during native start: {error}"
+    );
     assert!(!records[0].active && records[0].error.is_some());
     assert!(runtime.aa_list().unwrap().is_empty());
     assert!(context.symbols.read().unwrap().is_empty());
@@ -526,12 +561,10 @@ fn native_target_exit_discards_records_without_pid_based_restoration() {
         exports(&mut runtime, &context);
         runtime.aa_enable(&worker('A')).unwrap();
         if exits_in_worker {
-            assert!(
-                runtime
-                    .aa_enable(
-                        "alloc(pending_exit,64)\ncreatethreadandwait(aa_fixture.dll.AaExit,1000)"
-                    )
-                    .is_err()
+            // Windows may signal the worker before the process finishes exiting.
+            // Either call result is valid; the observed exit and cleanup below are required.
+            let _ = runtime.aa_enable(
+                "alloc(pending_exit,64)\ncreatethreadandwait(aa_fixture.dll.AaExit,1000)",
             );
         } else {
             fixture.child.kill().unwrap();

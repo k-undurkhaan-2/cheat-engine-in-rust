@@ -8,7 +8,7 @@ use std::{
     process::{Child, ChildStdin, Command, Stdio},
     sync::mpsc::{self, Receiver},
     thread::JoinHandle,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const BLOCK_SIZE: usize = 176;
@@ -268,7 +268,25 @@ fn exercise(target: &mut Target, dll: &Path, scenario: &str, timeout: Duration) 
         _ => 0,
     };
     let data = remote.allocate(&Block::encode_request(pid, address, operation))?;
-    let code = remote.thread(entry, data, timeout)?;
+    let call = remote.thread(entry, data, timeout);
+    if scenario == "target-exit" {
+        // ExitProcess may signal the remote thread before signaling the process.
+        // Observe the owned child, not a partially written probe result block.
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(status) = target.child.try_wait()? {
+                if status.code() != Some(90) {
+                    return Err(invalid(format!("unexpected exit-probe status: {status}")));
+                }
+                return Err(invalid("target exited during remote call"));
+            }
+            if Instant::now() >= deadline {
+                return Err(invalid(format!("exit probe did not finish: {call:?}")));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    let code = call?;
     let result = Block::result(&remote.read(data, BLOCK_SIZE)?)?;
     if code != 0
         || result["status"] != 0
