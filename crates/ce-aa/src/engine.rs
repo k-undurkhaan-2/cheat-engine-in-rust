@@ -404,7 +404,7 @@ impl Engine {
             .remove(&handle.id)
             .ok_or_else(|| diag(1, "activation is already disabled"))?;
         record.preparing = false;
-        let result = (|| {
+        let result: AaResult<()> = (|| {
             let symbols = self.symbols.read().map_err(|e| diag(1, e))?.clone();
             let globals = self.global_snapshot()?;
             let plan = prepare(
